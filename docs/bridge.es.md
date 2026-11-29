@@ -18,6 +18,7 @@ AMBEServer en `vocoder_host` / `vocoder_port`, o el codec local mbelib-neo
 | YSF ↔ DMR | `ysf` + `dmr` | no requerido |
 | EchoLink ↔ DMR | `echolink` + `dmr` | obligatorio |
 | EchoLink ↔ YSF | `echolink` + `ysf` | obligatorio |
+| AllStar/DVSwitch (USRP) ↔ DMR/YSF | `usrp` + `dmr`/`ysf` | obligatorio |
 
 Plantillas en `examples/`:
 
@@ -26,6 +27,7 @@ Plantillas en `examples/`:
 | `adn-bridge-ysf-dmr.example.ini` | YSF ↔ DMR |
 | `adn-bridge-echolink-dmr.example.ini` | EchoLink ↔ DMR |
 | `adn-bridge-echolink-ysf.example.ini` | EchoLink ↔ YSF |
+| `adn-bridge-usrp.example.ini` | AllStar/DVSwitch (USRP) ↔ DMR |
 | `adn-bridge.example.ini` | Master (YSF+DMR; EchoLink comentado) |
 
 Generador interactivo: `./examples/generate-config.sh` (`--lang es`).
@@ -187,6 +189,40 @@ Filtrar en vivo:
 ./adn-bridge -c tu.ini 2>&1 | grep -E 'linked|RTP|EL audio|EL->|YSF->EL|DMR->EL|vocoder|call start|call end'
 ```
 
+## AllStar / DVSwitch (USRP) ↔ DMR / USRP ↔ YSF
+
+USRP es el enlace de audio por UDP de `chan_usrp` (AllStar) y de
+`Analog_Bridge` (DVSwitch): una cabecera de 32 bytes (orden de red: `USRP`,
+seq, memory, keyup, talkgroup, type, mpxid, reserved) y 160 muestras PCM de
+8 kHz, 16 bits con signo, little-endian (20 ms). Es un tipo de peer propio
+(`type = usrp`, `peer_usrp.c`); como EchoLink y ALSA, cruza a DMR/YSF por el
+camino común PCM ↔ AMBE, así que necesita vocoder.
+
+```ini
+[peer.allstar]
+type = usrp
+enabled = true
+listen = 127.0.0.1:34001                  ; el puente escucha aquí
+remote = 127.0.0.1:32001                  ; y envía aquí (PTT = bit keyup)
+vocoder_backend = mbelib                  ; o vocoder_host/vocoder_port
+```
+
+Lado AllStar (`rpt.conf`): `rxchannel = USRP/127.0.0.1:34001:32001`.
+
+- Entrada: los paquetes de voz con `keyup = 1` son audio al aire; un paquete
+  con `keyup = 0` (o la falta de paquetes) termina la llamada tras la espera
+  habitual.
+- Salida: un paquete por cada 160 muestras con `keyup = 1`; al terminar la
+  llamada (y, por seguridad, tras 300 ms sin audio) un paquete con
+  `keyup = 0` suelta el PTT del otro extremo.
+- Por ahora se ignoran los paquetes de texto/metadatos TLV (type 2).
+- Con `[peer.dmr] source_id` este audio sale con un ID DMR de pasarela o de
+  sistema, mientras `dmrid` sigue siendo el ID de login.
+
+Claves: `listen`, `remote`, `gain` (0 < gain <= 4, por defecto 1.0), `vocoder_backend` / `vocoder_host` / `vocoder_port`, `vocoder_log_level`, `log_level`.
+
+Plantilla: `examples/adn-bridge-usrp.example.ini`.
+
 ---
 
 ## Referencia de peers
@@ -195,7 +231,7 @@ Filtrar en vivo:
 
 | Clave | Obligatoria | Descripción |
 |-------|-------------|-------------|
-| `type` | sí | `dmr`, `ysf` o `echolink` (alias `el`) |
+| `type` | sí | `dmr`, `ysf`, `echolink` (alias `el`), `alsa` o `usrp` |
 | `enabled` | no | Por defecto **true** |
 | `log_level` | no | Sobrescribe `[log] level` del canal del peer |
 
@@ -219,6 +255,7 @@ Filtrar en vivo:
 | `options` | no | Cadena RPTO; omitir/vacío = sin RPTO (típico en XLX) |
 | `location` / `description` | no | Texto en el monitor |
 | `clear_dynamic_tg` | no | Ver abajo |
+| `source_id` | no | ID DMR de origen para el audio de peers PCM (ALSA/USRP/EchoLink) cuyo interlocutor no tiene ID propio, y para el PTT de conexión; por defecto `dmrid`. Lo aplica solo el adaptador DMR. Permite entrar con un ID de hotspot o repetidor y transmitir con un ID de pasarela o de sistema |
 
 **`clear_dynamic_tg`** — opcional, **por defecto desactivado** (omitir la clave
 o `= 0`).

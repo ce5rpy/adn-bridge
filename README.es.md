@@ -9,6 +9,7 @@ Puente de voz — configure dos peers `[peer.*]`:
 | YSF ↔ DMR | `ysf` + `dmr` |
 | EchoLink ↔ DMR | `echolink` + `dmr` (`vocoder_host`/`port` en `[peer.el]`) |
 | EchoLink ↔ YSF | `echolink` + `ysf` (`vocoder_host`/`port` en `[peer.el]`) |
+| AllStar/DVSwitch (USRP) ↔ DMR/YSF | `usrp` + `dmr`/`ysf` (vocoder en `[peer.usrp]`) |
 
 Compilación autocontenida — código en `hbp/`, `mmdvm/` y `vendor/`.
 Referencia upstream: [MMDVM_CM](https://github.com/juribeparada/MMDVM_CM).

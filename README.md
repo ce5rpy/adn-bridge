@@ -9,6 +9,7 @@ Standalone voice bridge — configure two `[peer.*]` endpoints:
 | YSF ↔ DMR | `[peer.*]` type `ysf` + `dmr` |
 | EchoLink ↔ DMR | `echolink` + `dmr` (`vocoder_host`/`port` on `[peer.el]`) |
 | EchoLink ↔ YSF | `echolink` + `ysf` (`vocoder_host`/`port` on `[peer.el]`) |
+| AllStar/DVSwitch (USRP) ↔ DMR/YSF | `usrp` + `dmr`/`ysf` (vocoder on `[peer.usrp]`) |
 
 Self-contained build — vendored code under `hbp/`, `mmdvm/`, and `vendor/`.
 Upstream reference: [MMDVM_CM](https://github.com/juribeparada/MMDVM_CM).
