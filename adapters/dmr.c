@@ -100,5 +100,14 @@ void adapter_dmr_on_wire(media_core_t *core, int src_router_id, peer_dmr_t *dmr,
 void adapter_dmr_egress_dmrd(const dmr_tx_args_t *args, uint8_t frame_type,
                              const uint8_t *voice33)
 {
-    dmr_tx_send(args, frame_type, voice33);
+    dmr_tx_args_t a = *args;
+
+    /* [peer.dmr] source_id is a DMR-side choice: audio the core could not
+     * attribute to a talker of its own reaches us with this peer's login id
+     * (or nothing) -- send it with the configured gateway/system id instead.
+     * Talkers with a real id of their own pass through untouched. */
+    if (a.peer && a.peer->source_id > 0 &&
+        (a.talker_rf_id <= 0 || a.talker_rf_id == a.peer->dmrid))
+        a.talker_rf_id = a.peer->source_id;
+    dmr_tx_send(&a, frame_type, voice33);
 }

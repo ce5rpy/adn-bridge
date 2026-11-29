@@ -30,6 +30,11 @@ static const peer_kind_plugin_t peer_plugins[] = {
         MEDIA_PEER_ALSA,
         CODEC_PCM,
     },
+    {
+        ADN_BRIDGE_PEER_TYPE_USRP,
+        MEDIA_PEER_USRP,
+        CODEC_PCM,
+    },
 };
 
 static const peer_kind_plugin_t *peer_plugin_find_config(adn_bridge_peer_type_t type)
@@ -77,6 +82,8 @@ const char *peer_plugin_label(media_peer_kind_t kind)
         return "echolink";
     case MEDIA_PEER_ALSA:
         return "alsa";
+    case MEDIA_PEER_USRP:
+        return "usrp";
     default:
         return "?";
     }

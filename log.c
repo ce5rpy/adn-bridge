@@ -136,6 +136,7 @@ static const char *log_channel_name(log_channel_t ch)
     case LOG_CH_YSF:      return "ysf";
     case LOG_CH_VOCODER:  return "voc";
     case LOG_CH_ALSA:     return "alsa";
+    case LOG_CH_USRP:     return "usrp";
     default:              return "?";
     }
 }
