@@ -17,6 +17,7 @@
 #include "media/peer_bus.h"
 #include "media/router.h"
 #include "peer_alsa.h"
+#include "peer_usrp.h"
 #include "peer_dmr.h"
 #include "peer_echolink.h"
 #include "peer_ysf.h"
@@ -45,6 +46,8 @@ static media_peer_kind_t engine_peer_kind(adn_bridge_peer_type_t type)
         return MEDIA_PEER_ECHOLINK;
     case ADN_BRIDGE_PEER_TYPE_ALSA:
         return MEDIA_PEER_ALSA;
+    case ADN_BRIDGE_PEER_TYPE_USRP:
+        return MEDIA_PEER_USRP;
     default:
         return MEDIA_PEER_DMR;
     }
@@ -108,7 +111,8 @@ static int engine_check_pcm_vocoders(engine_ctx_t *ctx, const adn_bridge_config_
         const char *name = (slot->cfg_index >= 0 && slot->cfg_index < cfg->peer_count)
                            ? cfg->peers[slot->cfg_index].name : "?";
 
-        if (!slot->open || (slot->kind != MEDIA_PEER_ECHOLINK && slot->kind != MEDIA_PEER_ALSA))
+        if (!slot->open || (slot->kind != MEDIA_PEER_ECHOLINK && slot->kind != MEDIA_PEER_ALSA &&
+                            slot->kind != MEDIA_PEER_USRP))
             continue;
         if (!slot->pcm_voc_ready) {
             LOG_ERROR("engine: startup aborted — [peer.%s] (%s) layout needs its own "
@@ -208,6 +212,14 @@ static void engine_poll_alsa_slot(media_peer_slot_t *slot)
     peer_alsa_poll(alsa, 5);
 }
 
+static void engine_poll_usrp_slot(media_peer_slot_t *slot)
+{
+    peer_usrp_t *usrp = &slot->u.usrp;
+
+    peer_usrp_tick(usrp);
+    peer_usrp_poll(usrp, 5);
+}
+
 static void engine_poll_bus(engine_ctx_t *ctx)
 {
     int i;
@@ -230,6 +242,9 @@ static void engine_poll_bus(engine_ctx_t *ctx)
         case MEDIA_PEER_ALSA:
             engine_poll_alsa_slot(slot);
             break;
+        case MEDIA_PEER_USRP:
+            engine_poll_usrp_slot(slot);
+            break;
         default:
             break;
         }
@@ -243,6 +258,7 @@ static void engine_step(engine_host_t *host, adn_bridge_config_t *cfg,
     engine_poll_aliases(cfg, host, last_alias_poll, &ctx->core->aliases);
     media_core_poll_pcm(ctx->core, MEDIA_PEER_ECHOLINK);
     media_core_poll_pcm(ctx->core, MEDIA_PEER_ALSA);
+    media_core_poll_pcm(ctx->core, MEDIA_PEER_USRP);
     media_core_tick(ctx->core);
 }
 

@@ -21,6 +21,7 @@ see [Vocoder](#vocoder-on-peerel).
 | EchoLink ↔ YSF | `echolink` + `ysf` | required |
 | ALSA ↔ DMR | `alsa` + `dmr` | required |
 | ALSA ↔ YSF | `alsa` + `ysf` | required |
+| AllStar/DVSwitch (USRP) ↔ DMR/YSF | `usrp` + `dmr`/`ysf` | required |
 
 Templates under `examples/`:
 
@@ -30,6 +31,7 @@ Templates under `examples/`:
 | `adn-bridge-echolink-dmr.example.ini` | EchoLink ↔ DMR |
 | `adn-bridge-echolink-ysf.example.ini` | EchoLink ↔ YSF |
 | `adn-bridge-alsa.example.ini` | ALSA ↔ DMR/YSF |
+| `adn-bridge-usrp.example.ini` | AllStar/DVSwitch (USRP) ↔ DMR |
 | `adn-bridge.example.ini` | Master (YSF+DMR; EchoLink/ALSA commented) |
 
 Interactive generator: `./examples/generate-config.sh` (`--lang es`).
@@ -296,13 +298,48 @@ Filter while running:
 
 ---
 
+## AllStar / DVSwitch (USRP) ↔ DMR / USRP ↔ YSF
+
+USRP is the UDP audio link of AllStar's `chan_usrp` and DVSwitch's
+`Analog_Bridge`: a 32-byte header (network byte order: `USRP`, seq, memory,
+keyup, talkgroup, type, mpxid, reserved) followed by 160 samples of 8 kHz
+signed 16-bit little-endian PCM (20 ms). It is its own peer type
+(`type = usrp`, `peer_usrp.c`); like EchoLink and ALSA it crosses to DMR/YSF
+through the shared PCM ↔ AMBE path, so it needs a vocoder.
+
+```ini
+[peer.allstar]
+type = usrp
+enabled = true
+listen = 127.0.0.1:34001                  ; this bridge listens here
+remote = 127.0.0.1:32001                  ; and sends here (PTT = keyup flag)
+vocoder_backend = mbelib                  ; or vocoder_host/vocoder_port
+```
+
+AllStar side (`rpt.conf`): `rxchannel = USRP/127.0.0.1:34001:32001`.
+
+- Inbound: voice packets with `keyup = 1` are audio on air; a `keyup = 0`
+  packet (or no packets) ends the call after the usual capture hang.
+- Outbound: one packet per 160 samples with `keyup = 1`; at the end of the
+  call (and, as a safety net, after 300 ms without audio) one `keyup = 0`
+  packet releases the far end's PTT.
+- Text/TLV metadata packets (type 2) are ignored for now.
+- Use `[peer.dmr] source_id` to send this audio with a gateway/system DMR id
+  while `dmrid` stays the login id.
+
+Keys: `listen`, `remote`, `gain` (0 < gain <= 4, default 1.0), `vocoder_backend` / `vocoder_host` / `vocoder_port`, `vocoder_log_level`, `log_level`.
+
+Template: `examples/adn-bridge-usrp.example.ini`.
+
+---
+
 ## Peer reference
 
 ### Common keys (all `[peer.*]`)
 
 | Key | Required | Description |
 |-----|----------|-------------|
-| `type` | yes | `dmr`, `ysf`, `echolink` (alias `el`), or `alsa` |
+| `type` | yes | `dmr`, `ysf`, `echolink` (alias `el`), `alsa` or `usrp` |
 | `enabled` | no | Default **true** when stanza is present |
 | `log_level` | no | Overrides `[log] level` for this peer's channel |
 
@@ -326,6 +363,7 @@ Filter while running:
 | `options` | no | RPTO string; omit/empty = no RPTO (typical on XLX) |
 | `location` / `description` | no | Monitor display text |
 | `clear_dynamic_tg` | no | See below |
+| `source_id` | no | DMR source id for audio from PCM peers (ALSA/USRP/EchoLink) whose talker has no id of its own, and for the connect PTT; default `dmrid`. Applied by the DMR adapter only. Lets a bridge log in with a hotspot/repeater id and transmit as a gateway/system id |
 
 **`clear_dynamic_tg`** — optional, **default off** (omit the key or `= 0`).
 

@@ -17,6 +17,7 @@
 #include "media/router.h"
 #include "mmdvm/modeconv_wrap.h"
 #include "peer_alsa.h"
+#include "peer_usrp.h"
 #include "peer_dmr.h"
 #include "peer_echolink.h"
 #include "peer_ysf.h"
@@ -32,6 +33,7 @@ typedef struct {
         peer_ysf_t        ysf;
         peer_echolink_t   el;
         peer_alsa_t       alsa;
+        peer_usrp_t       usrp;
     } u;
     /* Per-destination DMR TX framing (DMR-kind slots only) — wire-correct
      * multi-DMR fan-out needs a distinct seq/stream per destination

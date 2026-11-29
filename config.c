@@ -69,7 +69,7 @@ const adn_bridge_peer_t *adn_bridge_config_find_peer(const adn_bridge_config_t *
 const char *adn_bridge_layout_name(const adn_bridge_config_t *cfg)
 {
     static char buf[80];
-    int n_dmr, n_ysf, n_el, n_alsa;
+    int n_dmr, n_ysf, n_el, n_alsa, n_usrp;
     size_t off = 0;
 
     if (!cfg)
@@ -78,6 +78,7 @@ const char *adn_bridge_layout_name(const adn_bridge_config_t *cfg)
     n_ysf = adn_bridge_config_count_peers(cfg, ADN_BRIDGE_PEER_TYPE_YSF, 1);
     n_el = adn_bridge_config_count_peers(cfg, ADN_BRIDGE_PEER_TYPE_ECHOLINK, 1);
     n_alsa = adn_bridge_config_count_peers(cfg, ADN_BRIDGE_PEER_TYPE_ALSA, 1);
+    n_usrp = adn_bridge_config_count_peers(cfg, ADN_BRIDGE_PEER_TYPE_USRP, 1);
     buf[0] = '\0';
     if (n_dmr)
         off += snprintf(buf + off, sizeof(buf) - off, "%dx dmr", n_dmr);
@@ -90,6 +91,9 @@ const char *adn_bridge_layout_name(const adn_bridge_config_t *cfg)
     if (n_alsa)
         off += snprintf(buf + off, sizeof(buf) - off, "%s%dx alsa",
                          off ? " + " : "", n_alsa);
+    if (n_usrp)
+        off += snprintf(buf + off, sizeof(buf) - off, "%s%dx usrp",
+                         off ? " + " : "", n_usrp);
     if (!off)
         return "no peers";
     return buf;
@@ -272,6 +276,8 @@ static int parse_peer_type(const char *val)
         return ADN_BRIDGE_PEER_TYPE_ECHOLINK;
     if (strcmp(val, "alsa") == 0)
         return ADN_BRIDGE_PEER_TYPE_ALSA;
+    if (strcmp(val, "usrp") == 0)
+        return ADN_BRIDGE_PEER_TYPE_USRP;
     return -1;
 }
 
@@ -317,6 +323,12 @@ static void apply_peer_type_defaults(adn_bridge_peer_t *p)
         p->u.alsa.vocoder_log_level = -1;
         p->u.alsa.vocoder_port = 2461; /* distinct from EL's 2460 default -- separate instance */
         break;
+    case ADN_BRIDGE_PEER_TYPE_USRP:
+        p->u.usrp.log_level = -1;
+        p->u.usrp.gain = 1.0f;
+        p->u.usrp.vocoder_log_level = -1;
+        p->u.usrp.vocoder_port = 2462;
+        break;
     }
 }
 
@@ -355,6 +367,10 @@ static int parse_vocoder_backend(const char *val)
 
 static void apply_peer_dmr_key(adn_bridge_peer_dmr_t *d, const char *key, const char *val)
 {
+    if (strcmp(key, "source_id") == 0) {
+        set_int(&d->source_id, val);
+        return;
+    }
     if (strcmp(key, "host") == 0)
         set_str(d->host, sizeof(d->host), val);
     else if (strcmp(key, "port") == 0)
@@ -444,6 +460,24 @@ static void apply_peer_el_key(adn_bridge_peer_el_t *el, const char *key, const c
         el->log_level = (int)log_level_from_string(val);
 }
 
+static void apply_peer_usrp_key(adn_bridge_peer_usrp_t *u, const char *key, const char *val)
+{
+    if (strcmp(key, "listen") == 0)
+        set_str(u->listen, sizeof(u->listen), val);
+    else if (strcmp(key, "remote") == 0)
+        set_str(u->remote, sizeof(u->remote), val);
+    else if (strcmp(key, "gain") == 0)
+        set_float(&u->gain, val);
+    else if (strcmp(key, "vocoder_host") == 0)
+        set_str(u->vocoder_host, sizeof(u->vocoder_host), val);
+    else if (strcmp(key, "vocoder_port") == 0)
+        set_int(&u->vocoder_port, val);
+    else if (strcmp(key, "vocoder_log_level") == 0 || strcmp(key, "vocoder_log") == 0)
+        u->vocoder_log_level = (int)log_level_from_string(val);
+    else if (strcmp(key, "log_level") == 0 || strcmp(key, "log") == 0)
+        u->log_level = (int)log_level_from_string(val);
+}
+
 static void apply_peer_alsa_key(adn_bridge_peer_alsa_t *a, const char *key, const char *val)
 {
     if (strcmp(key, "capture_device") == 0)
@@ -514,9 +548,10 @@ static int apply_peer_key(adn_bridge_config_t *cfg, const char *peer_name,
                      path, lineno, peer_name, key);
             return -1;
         }
-        if (p->type != ADN_BRIDGE_PEER_TYPE_ECHOLINK && p->type != ADN_BRIDGE_PEER_TYPE_ALSA) {
+        if (p->type != ADN_BRIDGE_PEER_TYPE_ECHOLINK && p->type != ADN_BRIDGE_PEER_TYPE_ALSA &&
+            p->type != ADN_BRIDGE_PEER_TYPE_USRP) {
             snprintf(err, errlen,
-                     "%s:%d: [peer.%s] %s only allowed on echolink/alsa peers",
+                     "%s:%d: [peer.%s] %s only allowed on echolink/alsa/usrp peers",
                      path, lineno, peer_name, key);
             return -1;
         }
@@ -536,12 +571,16 @@ static int apply_peer_key(adn_bridge_config_t *cfg, const char *peer_name,
             }
             if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK)
                 p->u.el.vocoder_backend = (adn_bridge_vocoder_backend_t)b;
+            else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP)
+                p->u.usrp.vocoder_backend = (adn_bridge_vocoder_backend_t)b;
             else
                 p->u.alsa.vocoder_backend = (adn_bridge_vocoder_backend_t)b;
             return 0;
         }
         if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK)
             apply_peer_el_key(&p->u.el, key, val);
+        else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP)
+            apply_peer_usrp_key(&p->u.usrp, key, val);
         else
             apply_peer_alsa_key(&p->u.alsa, key, val);
         return 0;
@@ -559,6 +598,8 @@ static int apply_peer_key(adn_bridge_config_t *cfg, const char *peer_name,
         apply_peer_el_key(&p->u.el, key, val);
     else if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA)
         apply_peer_alsa_key(&p->u.alsa, key, val);
+    else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP)
+        apply_peer_usrp_key(&p->u.usrp, key, val);
     return 0;
 }
 
@@ -674,6 +715,9 @@ void adn_bridge_config_apply_log_levels(const adn_bridge_config_t *cfg)
         if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA && p->u.alsa.vocoder_log_level >= 0)
             log_set_channel_level(LOG_CH_VOCODER,
                                   (log_level_t)p->u.alsa.vocoder_log_level);
+        if (p->type == ADN_BRIDGE_PEER_TYPE_USRP && p->u.usrp.vocoder_log_level >= 0)
+            log_set_channel_level(LOG_CH_VOCODER,
+                                  (log_level_t)p->u.usrp.vocoder_log_level);
         if (p->type == ADN_BRIDGE_PEER_TYPE_DMR && p->u.dmr.log_level >= 0)
             lv = (log_level_t)p->u.dmr.log_level;
         else if (p->type == ADN_BRIDGE_PEER_TYPE_YSF && p->u.ysf.log_level >= 0)
@@ -682,6 +726,8 @@ void adn_bridge_config_apply_log_levels(const adn_bridge_config_t *cfg)
             lv = (log_level_t)p->u.el.log_level;
         else if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA && p->u.alsa.log_level >= 0)
             lv = (log_level_t)p->u.alsa.log_level;
+        else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP && p->u.usrp.log_level >= 0)
+            lv = (log_level_t)p->u.usrp.log_level;
 
         if (p->type == ADN_BRIDGE_PEER_TYPE_DMR)
             log_set_channel_level(LOG_CH_DMR, lv);
@@ -691,6 +737,8 @@ void adn_bridge_config_apply_log_levels(const adn_bridge_config_t *cfg)
             log_set_channel_level(LOG_CH_ECHOLINK, lv);
         else if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA)
             log_set_channel_level(LOG_CH_ALSA, lv);
+        else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP)
+            log_set_channel_level(LOG_CH_USRP, lv);
     }
 }
 
@@ -864,6 +912,25 @@ static int validate_peer_el(const adn_bridge_peer_t *p, char *err, size_t errlen
     return 0;
 }
 
+static int validate_peer_usrp(const adn_bridge_peer_t *p, char *err, size_t errlen)
+{
+    const adn_bridge_peer_usrp_t *u = &p->u.usrp;
+
+    if (!u->listen[0]) {
+        snprintf(err, errlen, "[peer.%s] missing listen (port or host:port)", p->name);
+        return -1;
+    }
+    if (!u->remote[0] || !strchr(u->remote, ':')) {
+        snprintf(err, errlen, "[peer.%s] missing remote (host:port)", p->name);
+        return -1;
+    }
+    if (u->gain <= 0.0f || u->gain > 4.0f) {
+        snprintf(err, errlen, "[peer.%s] invalid gain (0 < gain <= 4)", p->name);
+        return -1;
+    }
+    return 0;
+}
+
 static int validate_peer_alsa(const adn_bridge_peer_t *p, char *err, size_t errlen)
 {
     const adn_bridge_peer_alsa_t *a = &p->u.alsa;
@@ -942,6 +1009,10 @@ static int validate_pcm_vocoder_when_needed(const adn_bridge_config_t *cfg,
             backend = p->u.alsa.vocoder_backend;
             host = p->u.alsa.vocoder_host;
             port = p->u.alsa.vocoder_port;
+        } else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP) {
+            backend = p->u.usrp.vocoder_backend;
+            host = p->u.usrp.vocoder_host;
+            port = p->u.usrp.vocoder_port;
         } else {
             continue;
         }
@@ -997,6 +1068,8 @@ int adn_bridge_config_valid(const adn_bridge_config_t *cfg, char *err, size_t er
         if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK && validate_peer_el(p, err, errlen) != 0)
             return -1;
         if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA && validate_peer_alsa(p, err, errlen) != 0)
+            return -1;
+        if (p->type == ADN_BRIDGE_PEER_TYPE_USRP && validate_peer_usrp(p, err, errlen) != 0)
             return -1;
     }
 

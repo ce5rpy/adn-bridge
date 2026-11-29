@@ -18,6 +18,7 @@ typedef enum {
     MEDIA_PEER_DMR,
     MEDIA_PEER_YSF,
     MEDIA_PEER_ALSA,
+    MEDIA_PEER_USRP,
 } media_peer_kind_t;
 
 typedef struct {

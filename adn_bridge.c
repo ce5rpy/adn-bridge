@@ -146,6 +146,8 @@ static const char *peer_type_label(adn_bridge_peer_type_t type)
         return "echolink";
     case ADN_BRIDGE_PEER_TYPE_ALSA:
         return "alsa";
+    case ADN_BRIDGE_PEER_TYPE_USRP:
+        return "usrp";
     default:
         return "?";
     }
@@ -190,6 +192,9 @@ static void print_peer_banner(const adn_bridge_peer_t *p)
         const adn_bridge_peer_alsa_t *a = &p->u.alsa;
         printf("    ALSA capture=%s playback=%s vox_threshold=%d\n",
                a->capture_device, a->playback_device, a->vox_threshold);
+    } else if (p->type == ADN_BRIDGE_PEER_TYPE_USRP) {
+        const adn_bridge_peer_usrp_t *u = &p->u.usrp;
+        printf("    USRP listen=%s remote=%s\n", u->listen, u->remote);
     }
 }
 
