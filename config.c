@@ -341,7 +341,16 @@ static int is_vocoder_peer_key(const char *key)
 {
     return strcmp(key, "vocoder_host") == 0 || strcmp(key, "vocoder_port") == 0
            || strcmp(key, "vocoder_log_level") == 0 || strcmp(key, "vocoder_log") == 0
-           || strcmp(key, "vocoder") == 0;
+           || strcmp(key, "vocoder_backend") == 0 || strcmp(key, "vocoder") == 0;
+}
+
+static int parse_vocoder_backend(const char *val)
+{
+    if (strcmp(val, "remote") == 0)
+        return ADN_BRIDGE_VOCODER_REMOTE;
+    if (strcmp(val, "mbelib") == 0)
+        return ADN_BRIDGE_VOCODER_MBELIB;
+    return -1;
 }
 
 static void apply_peer_dmr_key(adn_bridge_peer_dmr_t *d, const char *key, const char *val)
@@ -516,6 +525,20 @@ static int apply_peer_key(adn_bridge_config_t *cfg, const char *peer_name,
                      "%s:%d: [peer.%s] use vocoder_host/vocoder_port (not vocoder=)",
                      path, lineno, peer_name);
             return -1;
+        }
+        if (strcmp(key, "vocoder_backend") == 0) {
+            int b = parse_vocoder_backend(val);
+
+            if (b < 0) {
+                snprintf(err, errlen, "%s:%d: [peer.%s] vocoder_backend must be remote or mbelib",
+                         path, lineno, peer_name);
+                return -1;
+            }
+            if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK)
+                p->u.el.vocoder_backend = (adn_bridge_vocoder_backend_t)b;
+            else
+                p->u.alsa.vocoder_backend = (adn_bridge_vocoder_backend_t)b;
+            return 0;
         }
         if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK)
             apply_peer_el_key(&p->u.el, key, val);
@@ -905,18 +928,30 @@ static int validate_pcm_vocoder_when_needed(const adn_bridge_config_t *cfg,
 
     for (i = 0; i < cfg->peer_count; i++) {
         const adn_bridge_peer_t *p = &cfg->peers[i];
+        adn_bridge_vocoder_backend_t backend;
         const char *host = NULL;
         int port = 0;
 
         if (!p->enabled)
             continue;
         if (p->type == ADN_BRIDGE_PEER_TYPE_ECHOLINK) {
+            backend = p->u.el.vocoder_backend;
             host = p->u.el.vocoder_host;
             port = p->u.el.vocoder_port;
         } else if (p->type == ADN_BRIDGE_PEER_TYPE_ALSA) {
+            backend = p->u.alsa.vocoder_backend;
             host = p->u.alsa.vocoder_host;
             port = p->u.alsa.vocoder_port;
         } else {
+            continue;
+        }
+        if (backend == ADN_BRIDGE_VOCODER_MBELIB) {
+            if (host[0]) {
+                snprintf(err, errlen,
+                         "[peer.%s] vocoder_host is for vocoder_backend = remote, not mbelib",
+                         p->name);
+                return -1;
+            }
             continue;
         }
         if (!host[0]) {

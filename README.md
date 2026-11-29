@@ -35,6 +35,12 @@ sudo apt-get install -y build-essential libssl-dev zlib1g-dev libgsm1-dev curl
 
 yyjson and MMDVM ModeConv sources are vendored; no extra apt packages for those.
 
+Optional, off by default: `make WITH_MBELIB=1` builds the local AMBE+2 codec
+(`vocoder_backend = mbelib`) against an installed
+[mbelib-neo](https://github.com/arancormonk/mbelib-neo) ≥ 2.6.12. It stays out of
+released binaries (no AMBE+2 patent clearance); see
+[docs/bridge.md](docs/bridge.md#local-codec-mbelib-neo).
+
 ### Compile
 
 ```bash

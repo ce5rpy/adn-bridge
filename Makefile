@@ -42,10 +42,21 @@ CFLAGS += -DWITH_GPIOD
 LDFLAGS += -lgpiod
 endif
 
+# WITH_MBELIB=1 (opt-in, default off): build the local AMBE+2 codec of
+# mbelib-neo for vocoder_backend = mbelib -- needs libmbe-neo (pkg-config)
+# at build time. Off by default and kept out of the released binaries:
+# mbelib-neo has no patent clearance for AMBE+2 (see docs/bridge.md).
+WITH_MBELIB ?= 0
+ifeq ($(WITH_MBELIB),1)
+CFLAGS += -DWITH_MBELIB $(shell pkg-config --cflags libmbe-neo)
+LDFLAGS += $(shell pkg-config --libs libmbe-neo)
+TEST_MBELIB = tests/test_vocoder_mbelib
+endif
+
 BUILD = build
 
 C_SRCS = adn_bridge.c config.c log.c aliases.c talker_alias.c peer_dmr.c peer_ysf.c \
-         peer_echolink.c peer_alsa.c el_proxy.c vocoder_remote.c ysf_fich.c \
+         peer_echolink.c peer_alsa.c el_proxy.c vocoder_remote.c vocoder_mbelib.c ysf_fich.c \
          hbp/dmr_hbp.c vendor/yyjson/yyjson.c \
          media/bridge_util.c media/call_meta.c media/identity.c media/router.c \
          media/peer_bus.c media/codec_plan.c media/log_flow.c media/core.c \
@@ -91,9 +102,9 @@ install: adn-bridge
 	install -m 644 examples/adn-bridge-echolink-ysf.example.ini $(DESTDIR)$(CONFDIR)/
 
 clean:
-	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr
+	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr tests/test_vocoder_mbelib
 
-test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr
+test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr $(TEST_MBELIB)
 	./tests/test_wire
 	./tests/test_codecs
 	./tests/test_router
@@ -104,6 +115,9 @@ test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peer
 	./tests/test_echolink_inbound
 	./tests/test_peer_alsa
 	./tests/test_peer_dmr
+ifeq ($(WITH_MBELIB),1)
+	./tests/test_vocoder_mbelib
+endif
 
 $(BUILD)/tests/test_wire.o: tests/test_wire.c
 	@mkdir -p $(dir $@)
@@ -179,7 +193,7 @@ tests/test_media_core: adn-bridge $(BUILD)/tests/test_media_core.o
 		$(BUILD)/session/dmr_wire.o $(BUILD)/session/dmr_tx.o $(BUILD)/session/ysf_tx.o \
 		$(BUILD)/peer_dmr.o $(BUILD)/peer_ysf.o $(BUILD)/peer_echolink.o $(BUILD)/peer_alsa.o \
 		$(BUILD)/el_proxy.o \
-		$(BUILD)/vocoder_remote.o $(BUILD)/talker_alias.o \
+		$(BUILD)/vocoder_remote.o $(BUILD)/vocoder_mbelib.o $(BUILD)/talker_alias.o \
 		$(BUILD)/hbp/dmr_hbp.o $(BUILD)/log.o $(BUILD)/ysf_fich.o $(BUILD)/aliases.o \
 		$(BUILD)/vendor/yyjson/yyjson.o \
 		$(filter $(BUILD)/mmdvm/%,$(OBJS)) $(LDFLAGS)
@@ -207,6 +221,13 @@ $(BUILD)/tests/test_peer_dmr.o: tests/test_peer_dmr.c
 
 tests/test_peer_dmr: $(BUILD)/tests/test_peer_dmr.o $(BUILD)/peer_dmr.o $(BUILD)/hbp/dmr_hbp.o $(BUILD)/log.o
 	$(CC) -o $@ $^
+
+$(BUILD)/tests/test_vocoder_mbelib.o: tests/test_vocoder_mbelib.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+tests/test_vocoder_mbelib: $(BUILD)/tests/test_vocoder_mbelib.o $(BUILD)/vocoder_mbelib.o $(BUILD)/log.o
+	$(CC) -o $@ $(BUILD)/tests/test_vocoder_mbelib.o $(BUILD)/vocoder_mbelib.o $(BUILD)/log.o $(LDFLAGS)
 
 -include $(DEPS)
 

@@ -133,17 +133,17 @@ peer_alsa_t *media_peer_bus_primary_alsa(media_peer_bus_t *bus)
 /* Common setup for any PCM-native peer slot (EchoLink, ALSA, ...): its own
  * ModeConv instances and, if configured, its own vocoder connection. Never
  * shared across slots -- see media/pcm_leg.h. */
-static void pcm_slot_open_bridge(media_peer_slot_t *slot, const char *vocoder_host,
-                                 int vocoder_port, float gain)
+static void pcm_slot_open_bridge(media_peer_slot_t *slot, adn_bridge_vocoder_backend_t backend,
+                                 const char *vocoder_host, int vocoder_port, float gain)
 {
     slot->pcm_mc_dmr = modeconv_create();
     slot->pcm_mc_ysf = modeconv_create();
     slot->pcm_gain = gain;
     slot->pcm_voc_ready = 0;
-    if (vocoder_host && vocoder_host[0] && vocoder_port > 0) {
-        if (vocoder_open(&slot->pcm_voc, vocoder_host, vocoder_port) == 0)
-            slot->pcm_voc_ready = 1;
-    }
+    if (backend == ADN_BRIDGE_VOCODER_MBELIB)
+        slot->pcm_voc_ready = vocoder_open_mbelib(&slot->pcm_voc) == 0;
+    else if (vocoder_host && vocoder_host[0] && vocoder_port > 0)
+        slot->pcm_voc_ready = vocoder_open_remote(&slot->pcm_voc, vocoder_host, vocoder_port) == 0;
 }
 
 static int bus_open_slot(media_peer_slot_t *slot, const adn_bridge_config_t *cfg)
@@ -182,7 +182,7 @@ static int bus_open_slot(media_peer_slot_t *slot, const adn_bridge_config_t *cfg
     case MEDIA_PEER_ECHOLINK: {
         if (peer_el_open(&slot->u.el, &p->u.el) < 0)
             return -1;
-        pcm_slot_open_bridge(slot, p->u.el.vocoder_host, p->u.el.vocoder_port, p->u.el.gain);
+        pcm_slot_open_bridge(slot, p->u.el.vocoder_backend, p->u.el.vocoder_host, p->u.el.vocoder_port, p->u.el.gain);
         break;
     }
     case MEDIA_PEER_ALSA: {
@@ -190,7 +190,7 @@ static int bus_open_slot(media_peer_slot_t *slot, const adn_bridge_config_t *cfg
             return -1;
         /* ALSA applies its own [peer.*] gain earlier (peer_alsa.c, before
          * VOX) -- 1.0 here so the bridge's shared gain step is a no-op. */
-        pcm_slot_open_bridge(slot, p->u.alsa.vocoder_host, p->u.alsa.vocoder_port, 1.0f);
+        pcm_slot_open_bridge(slot, p->u.alsa.vocoder_backend, p->u.alsa.vocoder_host, p->u.alsa.vocoder_port, 1.0f);
         break;
     }
     default:

@@ -240,7 +240,13 @@ static int voc_exchange(vocoder_t *v, const uint8_t *req, int reqlen,
     return n;
 }
 
-int vocoder_open(vocoder_t *v, const char *host, int port)
+static int remote_encode(vocoder_t *v, const int16_t pcm[VOC_PCM_SAMPLES], uint8_t ambe[VOC_AMBE_BYTES]);
+static int remote_decode(vocoder_t *v, const uint8_t ambe[VOC_AMBE_BYTES], int16_t pcm[VOC_PCM_SAMPLES]);
+static void remote_close(vocoder_t *v);
+
+static const vocoder_ops_t remote_ops = { remote_encode, remote_decode, remote_close };
+
+int vocoder_open_remote(vocoder_t *v, const char *host, int port)
 {
     struct hostent *he;
     uint8_t rsp[256];
@@ -310,6 +316,7 @@ int vocoder_open(vocoder_t *v, const char *host, int port)
         return -1;
     }
     g_consec_fail = 0;
+    v->ops = &remote_ops;
     v->ready = 1;
     LOG_VOC_INFO("vocoder ready at %s:%d (RATET 34 / 49-bit FEC=0, wire=interleave49, api=raw)\n",
              host, port);
@@ -319,7 +326,7 @@ int vocoder_open(vocoder_t *v, const char *host, int port)
     return 0;
 }
 
-void vocoder_close(vocoder_t *v)
+static void remote_close(vocoder_t *v)
 {
     if (v->ready) {
         LOG_VOC_INFO("vocoder stats: enc ok/fail=%u/%u dec ok/fail=%u/%u\n",
@@ -331,12 +338,7 @@ void vocoder_close(vocoder_t *v)
     v->ready = 0;
 }
 
-int vocoder_is_ready(const vocoder_t *v)
-{
-    return v && v->ready && v->sock >= 0;
-}
-
-int vocoder_encode(vocoder_t *v, const int16_t pcm[VOC_PCM_SAMPLES], uint8_t ambe[VOC_AMBE_BYTES])
+static int remote_encode(vocoder_t *v, const int16_t pcm[VOC_PCM_SAMPLES], uint8_t ambe[VOC_AMBE_BYTES])
 {
     uint8_t req[4 + 2 + VOC_PCM_SAMPLES * 2];
     uint8_t rsp[64];
@@ -411,7 +413,7 @@ int vocoder_encode(vocoder_t *v, const int16_t pcm[VOC_PCM_SAMPLES], uint8_t amb
     return 0;
 }
 
-int vocoder_decode(vocoder_t *v, const uint8_t ambe[VOC_AMBE_BYTES], int16_t pcm[VOC_PCM_SAMPLES])
+static int remote_decode(vocoder_t *v, const uint8_t ambe[VOC_AMBE_BYTES], int16_t pcm[VOC_PCM_SAMPLES])
 {
     uint8_t req[4 + 2 + VOC_AMBE_BYTES];
     uint8_t rsp[4 + 2 + VOC_PCM_SAMPLES * 2 + 8];

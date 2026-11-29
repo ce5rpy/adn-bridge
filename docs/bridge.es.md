@@ -9,7 +9,9 @@ Compilación / instalación: [README.es.md](../README.es.md) · [README.md](../R
 ## Resumen
 
 Configure **exactamente dos** `[peer.<nombre>]` habilitados. Secciones globales:
-`[aliases]`, `[log]`. Los peers EchoLink llevan `vocoder_host` / `vocoder_port` inline.
+`[aliases]`, `[log]`. Los peers EchoLink eligen su vocoder AMBE inline: un DV3000 /
+AMBEServer en `vocoder_host` / `vocoder_port`, o el codec local mbelib-neo
+(`vocoder_backend = mbelib`) — ver [Vocoder](#vocoder-en-peerel).
 
 | Layout | Peers | Vocoder |
 |--------|-------|---------|
@@ -93,7 +95,7 @@ Líneas útiles: `YSF->DMR` / `DMR->YSF` call start/end.
 ### Requisitos
 
 1. Estación EchoLink validada (`CALL-L`, `CALL-R` o conferencia).
-2. Vocoder AMBE por hardware vía UDP (DV3000 / AMBEServer).
+2. Vocoder AMBE: DV3000 / AMBEServer vía UDP, o `vocoder_backend = mbelib`.
 3. Red — **directo:** UDP **5198–5199** entrante + TCP **5200** al directorio;
    **proxy:** TCP saliente al EchoLink Proxy (puerto **8100** por defecto), sin UDP local.
 
@@ -133,6 +135,33 @@ vocoder_port = 2460
 `vocoder_port` por defecto **2460** si se omite; `vocoder_host` es obligatorio.
 
 Sin vocoder accesible no hay voz entre EchoLink y DMR/YSF.
+
+#### Codec local: mbelib-neo
+
+```ini
+[peer.el]
+type = echolink
+...
+vocoder_backend = mbelib   # sin vocoder_host / vocoder_port
+```
+
+El encoder y el decoder AMBE+2 de [mbelib-neo](https://github.com/arancormonk/mbelib-neo)
+corren dentro del bridge: no hace falta un proceso AMBEServer ni un ida y vuelta UDP.
+Cada peer tiene su propio estado de codec. Ponerlo junto con `vocoder_host` es un
+error de configuración.
+
+**No** viene en la compilación por defecto: mbelib-neo no tiene resuelto el tema de
+patentes de AMBE+2, así que los binarios publicados no lo incluyen. Se compila a mano
+con `WITH_MBELIB=1` (requiere mbelib-neo ≥ 2.6.12 instalado, que se encuentra con
+`pkg-config libmbe-neo`; `make clean` al cambiar la opción). Un binario sin él
+rechaza `vocoder_backend = mbelib` al arrancar.
+
+| Medido contra md380-emu (AMBE+2 de DVSI) | mbelib-neo |
+|---|---|
+| Decode de tráfico DMR: nivel de salida | igual (±0,1 dB) |
+| Encode, reproducido por un decoder DVSI | mismo nivel (±1 dB), distancia espectral a la entrada comparable |
+| Retardo encode + decode | ~20 ms (md380-emu: ~45 ms) |
+| CPU por trama de 20 ms (x86-64) | encode ~75 µs, decode ~22 µs; sin ida y vuelta por red |
 
 ### Checklist de log (EchoLink → DMR/YSF)
 
@@ -216,7 +245,8 @@ software).
 | `station_list_interval` | no | Por defecto **600** s |
 | `gain` | no | Escala PCM EchoLink → DMR/YSF antes del AMBE; defecto **1.0**;
   sugerido **0.5** en EchoLink↔YSF, **1.0** en EchoLink↔DMR; rango **0**–**4** |
-| `vocoder_host` | sí | Host del servidor AMBE (DV3000 / AMBEServer) |
+| `vocoder_backend` | no | `remote` (defecto: DV3000 / AMBEServer) o `mbelib` (compilación con `WITH_MBELIB=1`) |
+| `vocoder_host` | sí* | Host del servidor AMBE (DV3000 / AMBEServer) (*no con `vocoder_backend = mbelib`) |
 | `vocoder_port` | sí* | Habitualmente `2460` (*defecto **2460** si se omite la clave) |
 | `vocoder_log_level` | no | Sobrescribe `[log]` del canal vocoder |
 | `proxy_server` / `proxy_port` / `proxy_password` | no | EchoLink Proxy (puerto **8100**, password **PUBLIC**) |
@@ -338,6 +368,7 @@ Con systemd: `journalctl -u adn-bridge@instancia -f`.
 | `station list: … not found` | ortografía de `host` / presencia en directorio |
 | Solo `linked to …` | UDP/NAT o proxy; nadie TX en la conferencia |
 | `vocoder ENC timeout` | `[peer.el] vocoder_host`/`vocoder_port`, hardware AMBE |
+| `vocoder_backend = mbelib needs a build with WITH_MBELIB=1` | Recompilar con `WITH_MBELIB=1` (requiere mbelib-neo, ver [Codec local](#codec-local-mbelib-neo)) |
 | `call start` pero silencio en DMR/YSF | `tg`/password del peer o host/DGID YSF |
 
 ---
