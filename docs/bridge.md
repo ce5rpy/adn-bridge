@@ -9,8 +9,10 @@ Build / install: [README.md](../README.md) · [README.es.md](../README.es.md).
 ## Overview
 
 Configure **exactly two enabled** `[peer.<name>]` stanzas. Global sections:
-`[aliases]`, `[log]`. EchoLink and ALSA peers set `vocoder_host` /
-`vocoder_port` inline (each needs its own AMBE connection — see below).
+`[aliases]`, `[log]`. EchoLink and ALSA peers pick their AMBE vocoder inline:
+a DV3000 / AMBEServer at `vocoder_host` / `vocoder_port` (each peer needs its
+own instance), or the local mbelib-neo codec (`vocoder_backend = mbelib`) —
+see [Vocoder](#vocoder-on-peerel).
 
 | Layout | Peers | Vocoder |
 |--------|-------|---------|
@@ -97,7 +99,7 @@ Useful lines: `YSF->DMR` / `DMR->YSF` call start/end.
 ### Requirements
 
 1. Validated EchoLink station (`CALL-L`, `CALL-R`, or conference callsign).
-2. Hardware AMBE vocoder over UDP (DV3000 / AMBEServer).
+2. AMBE vocoder: DV3000 / AMBEServer over UDP, or `vocoder_backend = mbelib`.
 3. Network — **direct:** UDP **5198–5199** inbound + TCP **5200** to directory;
    **proxy:** outbound TCP to EchoLink Proxy (default port **8100**), no local UDP.
 
@@ -137,6 +139,33 @@ vocoder_port = 2460
 `vocoder_port` defaults to **2460** if omitted, but `vocoder_host` is required.
 
 Without a reachable vocoder there is no voice between EchoLink and DMR/YSF.
+
+#### Local codec: mbelib-neo
+
+```ini
+[peer.el]
+type = echolink
+...
+vocoder_backend = mbelib   # no vocoder_host / vocoder_port
+```
+
+The AMBE+2 encoder and decoder of [mbelib-neo](https://github.com/arancormonk/mbelib-neo)
+run inside the bridge, so no AMBEServer process or UDP round trip is needed. Each
+peer gets its own codec state. Setting `vocoder_host` together with it is a config
+error.
+
+It is **not** in the default build: mbelib-neo has not established patent
+clearance for AMBE+2, so released binaries do not include it. Build it yourself
+with `WITH_MBELIB=1` (needs mbelib-neo ≥ 2.6.12 installed, found through
+`pkg-config libmbe-neo`; run `make clean` when you change the flag). A build
+without it refuses `vocoder_backend = mbelib` at startup.
+
+| Measured against md380-emu (DVSI AMBE+2) | mbelib-neo |
+|---|---|
+| Decode of DMR traffic: output level | same (±0.1 dB) |
+| Encode, played by a DVSI decoder | same level (±1 dB), comparable spectral distance to the input |
+| Encode + decode delay | ~20 ms (md380-emu: ~45 ms) |
+| CPU per 20 ms frame (x86-64) | encode ~75 µs, decode ~22 µs; no network round trip |
 
 ### Log checklist (EchoLink → DMR/YSF)
 
@@ -239,7 +268,9 @@ Same requirement as EchoLink's, but a **separate instance** — point this at
 a second AMBEServer/vocoder process, distinct from any `[peer.el]`
 `vocoder_host`/`vocoder_port` (default port **2461**, vs EchoLink's **2460**,
 precisely so the two don't collide by accident). `vocoder_port` defaults to
-**2461** if omitted, but `vocoder_host` is required.
+**2461** if omitted, but `vocoder_host` is required — unless the peer sets
+`vocoder_backend = mbelib` (see [Local codec: mbelib-neo](#local-codec-mbelib-neo)),
+which needs no second process.
 
 Without a reachable vocoder there is no voice between ALSA and DMR/YSF.
 
@@ -322,7 +353,8 @@ so a login with options never completes (DMRGateway behaves the same).
 | `station_list_interval` | no | Default **600** s |
 | `gain` | no | EchoLink → DMR/YSF PCM scale before AMBE; default **1.0**;
   suggested **0.5** for EchoLink↔YSF, **1.0** for EchoLink↔DMR; range **0**–**4** |
-| `vocoder_host` | yes | AMBE server host (DV3000 / AMBEServer) |
+| `vocoder_backend` | no | `remote` (default: DV3000 / AMBEServer) or `mbelib` (`WITH_MBELIB=1` builds) |
+| `vocoder_host` | yes* | AMBE server host (DV3000 / AMBEServer) (*not with `vocoder_backend = mbelib`) |
 | `vocoder_port` | yes* | Usually `2460` (*default **2460** if key omitted) |
 | `vocoder_log_level` | no | Overrides `[log]` for vocoder channel |
 | `proxy_server` / `proxy_port` / `proxy_password` | no | EchoLink Proxy (port default **8100**, password **PUBLIC**) |
@@ -344,7 +376,8 @@ section above).
 | `cor_gpio` | yes* | GPIO line offset on `gpio_chip` (*only if `ptt_type = gpio`) |
 | `cor_active` | no | `high` (default) or `low` — pin polarity meaning on-air |
 | `cor_debounce_ms` | no | Stable-reading debounce in ms; default **30** |
-| `vocoder_host` | yes | AMBE server host — own instance, not shared with `[peer.el]` |
+| `vocoder_backend` | no | `remote` (default) or `mbelib`, as on `[peer.el]` |
+| `vocoder_host` | yes* | AMBE server host — own instance, not shared with `[peer.el]` (*not with `vocoder_backend = mbelib`) |
 | `vocoder_port` | yes* | Default **2461** if key omitted (distinct from EchoLink's 2460) |
 | `vocoder_log_level` | no | Overrides `[log]` for vocoder channel |
 
@@ -466,6 +499,7 @@ Under systemd: `journalctl -u adn-bridge@instance -f`.
 | `station list: … not found` | `host` spelling / directory presence |
 | `linked to …` only | UDP/NAT or proxy; nobody TX on conference |
 | `vocoder ENC timeout` | `[peer.el] vocoder_host`/`vocoder_port`, AMBE hardware |
+| `vocoder_backend = mbelib needs a build with WITH_MBELIB=1` | Rebuild with `WITH_MBELIB=1` (needs mbelib-neo, see [Local codec](#local-codec-mbelib-neo)) |
 | `call start` but silence on DMR/YSF | peer `tg`/password or YSF host/DGID |
 
 ### ALSA layouts

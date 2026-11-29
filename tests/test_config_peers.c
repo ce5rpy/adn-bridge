@@ -524,6 +524,63 @@ static int test_reject_alsa_without_vocoder(void)
     return 0;
 }
 
+static const char *EL_DMR_INI_HEAD =
+    "[peer.el]\n"
+    "type = echolink\n"
+    "enabled = true\n"
+    "callsign = N0CALL-L\n"
+    "password = secret\n"
+    "bind_addr = 127.0.0.1\n"
+    "[peer.master]\n"
+    "type = dmr\n"
+    "enabled = true\n"
+    "callsign = N0CALL\n"
+    "dmrid = 1\n"
+    "host = m.example\n"
+    "port = 62031\n"
+    "tg = 1\n"
+    "password = x\n"
+    "[peer.el]\n";
+
+/* 0 = loads and validates, 1 = load fails, 2 = validation fails. */
+static int el_dmr_vocoder_outcome(const char *vocoder_keys, adn_bridge_config_t *cfg)
+{
+    char ini[1024], err[256];
+
+    snprintf(ini, sizeof(ini), "%s%s", EL_DMR_INI_HEAD, vocoder_keys);
+    if (write_ini("/tmp/adn-test-el-backend.ini", ini) != 0)
+        return -1;
+    if (adn_bridge_config_load("/tmp/adn-test-el-backend.ini", cfg, err, sizeof(err)) != 0)
+        return 1;
+    return adn_bridge_config_valid(cfg, err, sizeof(err)) != 0 ? 2 : 0;
+}
+
+static int test_vocoder_backend(void)
+{
+    adn_bridge_config_t cfg;
+    const adn_bridge_peer_t *el;
+
+    if (el_dmr_vocoder_outcome("vocoder_backend = mbelib\n", &cfg) != 0)
+        return 160;
+    el = adn_bridge_config_find_peer(&cfg, ADN_BRIDGE_PEER_TYPE_ECHOLINK);
+    if (!el || el->u.el.vocoder_backend != ADN_BRIDGE_VOCODER_MBELIB)
+        return 161;
+    if (el_dmr_vocoder_outcome("vocoder_host = 127.0.0.1\n", &cfg) != 0)
+        return 162;
+    el = adn_bridge_config_find_peer(&cfg, ADN_BRIDGE_PEER_TYPE_ECHOLINK);
+    if (!el || el->u.el.vocoder_backend != ADN_BRIDGE_VOCODER_REMOTE)
+        return 163;
+    if (el_dmr_vocoder_outcome("vocoder_backend = remote\nvocoder_host = 127.0.0.1\n", &cfg) != 0)
+        return 164;
+    if (el_dmr_vocoder_outcome("vocoder_backend = remote\n", &cfg) != 2)
+        return 165;
+    if (el_dmr_vocoder_outcome("vocoder_backend = dv3000\nvocoder_host = 127.0.0.1\n", &cfg) != 1)
+        return 166;
+    if (el_dmr_vocoder_outcome("vocoder_backend = mbelib\nvocoder_host = 127.0.0.1\n", &cfg) != 2)
+        return 167;
+    return 0;
+}
+
 int main(void)
 {
     int rc;
@@ -602,6 +659,12 @@ int main(void)
     if (rc != 0) {
         fprintf(stderr, "test_config_peers: conflicting types reject failed (%d)\n", rc);
         return 15;
+    }
+
+    rc = test_vocoder_backend();
+    if (rc != 0) {
+        fprintf(stderr, "test_config_peers: vocoder_backend failed (%d)\n", rc);
+        return 16;
     }
 
     printf("test_config_peers: ok\n");

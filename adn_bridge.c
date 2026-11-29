@@ -175,7 +175,9 @@ static void print_peer_banner(const adn_bridge_peer_t *p)
         printf("    EchoLink %s", el->callsign);
         if (el->host[0])
             printf(" -> %s", el->host);
-        if (el->vocoder_host[0])
+        if (el->vocoder_backend == ADN_BRIDGE_VOCODER_MBELIB)
+            printf(" vocoder mbelib");
+        else if (el->vocoder_host[0])
             printf(" vocoder %s:%d", el->vocoder_host, el->vocoder_port);
         if (el->proxy_server[0])
             printf(" proxy %s:%d", el->proxy_server, el->proxy_port);

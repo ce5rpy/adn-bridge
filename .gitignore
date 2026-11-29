@@ -10,8 +10,10 @@ tests/test_log
 tests/test_echolink_inbound
 tests/test_peer_alsa
 tests/test_peer_dmr
+tests/test_vocoder_mbelib
 tests/*.d
 data/
+!tests/data/
 debug/
 docs-priv/
 

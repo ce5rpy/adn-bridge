@@ -26,6 +26,11 @@ typedef enum {
     ADN_BRIDGE_PEER_TYPE_ALSA,
 } adn_bridge_peer_type_t;
 
+typedef enum {
+    ADN_BRIDGE_VOCODER_REMOTE = 0, /* DV3000 / AMBEServer at vocoder_host:vocoder_port */
+    ADN_BRIDGE_VOCODER_MBELIB,     /* local mbelib-neo (WITH_MBELIB=1 builds) */
+} adn_bridge_vocoder_backend_t;
+
 typedef struct {
     char host[128];
     int port;
@@ -83,6 +88,7 @@ typedef struct {
     char proxy_server[128];
     int proxy_port;
     char proxy_password[64];
+    adn_bridge_vocoder_backend_t vocoder_backend;
     char vocoder_host[128];
     int vocoder_port;
     int vocoder_log_level; /* -1 = inherit [log] level= */
@@ -121,6 +127,7 @@ typedef struct {
     int cor_debounce_ms;
     /* Own vocoder connection -- never shared with another PCM-native peer's
      * (e.g. [peer.el]'s), see media/core_pcm_bridge.c's design notes. */
+    adn_bridge_vocoder_backend_t vocoder_backend;
     char vocoder_host[128];
     int vocoder_port;
     int vocoder_log_level; /* -1 = inherit [log] level= */
