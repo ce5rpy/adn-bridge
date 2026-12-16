@@ -122,6 +122,17 @@ proxy_password = PUBLIC
 Omit all `proxy_*` keys for direct mode (`bind_addr` required). With proxy,
 look for `echolink: connected to proxy …` / `using proxy …`.
 
+The public IP is never configured: the directory takes it from the source of
+the login, repeated every `login_interval`. On a dynamic IP or behind CGNAT,
+prefer the proxy; it reconnects on its own after a drop.
+
+Direct mode behind NAT works too:
+
+- `bind_addr = 0.0.0.0` (or the LAN IP) — it is a local address, not the public one.
+- Forward UDP 5198–5199 on the router to this host.
+- After a public IP change, inbound connects fail until the next login (up to
+  `login_interval`); a conference link re-handshakes after 45 s without RTCP.
+
 ### Vocoder (on `[peer.el]`)
 
 Hardware AMBE (DV3000 / AMBEServer) — configured on the peer that needs it
