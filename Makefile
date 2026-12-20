@@ -56,7 +56,7 @@ endif
 BUILD = build
 
 C_SRCS = adn_bridge.c config.c log.c aliases.c talker_alias.c peer_dmr.c peer_ysf.c \
-         peer_echolink.c peer_alsa.c el_proxy.c vocoder_remote.c vocoder_mbelib.c ysf_fich.c \
+         peer_echolink.c peer_alsa.c peer_usrp.c el_proxy.c vocoder_remote.c vocoder_mbelib.c ysf_fich.c \
          hbp/dmr_hbp.c vendor/yyjson/yyjson.c \
          media/bridge_util.c media/call_meta.c media/identity.c media/router.c \
          media/peer_bus.c media/codec_plan.c media/log_flow.c media/core.c \
@@ -65,7 +65,7 @@ C_SRCS = adn_bridge.c config.c log.c aliases.c talker_alias.c peer_dmr.c peer_ys
          engine.c \
          session/dmr_wire.c session/dmr_tx.c session/ysf_tx.c \
          codecs/registry.c \
-         adapters/dmr.c adapters/ysf.c adapters/el.c adapters/alsa.c
+         adapters/dmr.c adapters/ysf.c adapters/el.c adapters/alsa.c adapters/usrp.c
 CXX_SRCS = mmdvm/ModeConv.cpp mmdvm/Golay24128.cpp mmdvm/modeconv_wrap.cpp \
            mmdvm/YSFPayload.cpp mmdvm/YSFConvolution.cpp mmdvm/CRC.cpp \
            mmdvm/Utils.cpp mmdvm/ysfpayload_wrap.cpp
@@ -102,9 +102,9 @@ install: adn-bridge
 	install -m 644 examples/adn-bridge-echolink-ysf.example.ini $(DESTDIR)$(CONFDIR)/
 
 clean:
-	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr tests/test_vocoder_mbelib
+	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_usrp tests/test_peer_dmr tests/test_vocoder_mbelib
 
-test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr $(TEST_MBELIB)
+test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_usrp tests/test_peer_dmr $(TEST_MBELIB)
 	./tests/test_wire
 	./tests/test_codecs
 	./tests/test_router
@@ -114,6 +114,7 @@ test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peer
 	./tests/test_log
 	./tests/test_echolink_inbound
 	./tests/test_peer_alsa
+	./tests/test_peer_usrp
 	./tests/test_peer_dmr
 ifeq ($(WITH_MBELIB),1)
 	./tests/test_vocoder_mbelib
@@ -189,9 +190,9 @@ tests/test_media_core: adn-bridge $(BUILD)/tests/test_media_core.o
 		$(BUILD)/media/bridge_util.o $(BUILD)/media/call_meta.o \
 		$(BUILD)/media/identity.o \
 		$(BUILD)/adapters/peer_plugin.o $(BUILD)/adapters/dmr.o $(BUILD)/adapters/ysf.o \
-		$(BUILD)/adapters/el.o $(BUILD)/adapters/alsa.o $(BUILD)/codecs/registry.o \
+		$(BUILD)/adapters/el.o $(BUILD)/adapters/alsa.o $(BUILD)/adapters/usrp.o $(BUILD)/codecs/registry.o \
 		$(BUILD)/session/dmr_wire.o $(BUILD)/session/dmr_tx.o $(BUILD)/session/ysf_tx.o \
-		$(BUILD)/peer_dmr.o $(BUILD)/peer_ysf.o $(BUILD)/peer_echolink.o $(BUILD)/peer_alsa.o \
+		$(BUILD)/peer_dmr.o $(BUILD)/peer_ysf.o $(BUILD)/peer_echolink.o $(BUILD)/peer_alsa.o $(BUILD)/peer_usrp.o \
 		$(BUILD)/el_proxy.o \
 		$(BUILD)/vocoder_remote.o $(BUILD)/vocoder_mbelib.o $(BUILD)/talker_alias.o \
 		$(BUILD)/hbp/dmr_hbp.o $(BUILD)/log.o $(BUILD)/ysf_fich.o $(BUILD)/aliases.o \
@@ -206,6 +207,13 @@ tests/test_echolink_inbound: $(BUILD)/tests/test_echolink_inbound.o $(BUILD)/pee
 	$(CC) -o $@ $(BUILD)/tests/test_echolink_inbound.o \
 		$(BUILD)/peer_echolink.o $(BUILD)/el_proxy.o $(BUILD)/log.o \
 		$(BUILD)/vocoder_remote.o -lcrypto -lm -lpthread -lz -lgsm
+
+$(BUILD)/tests/test_peer_usrp.o: tests/test_peer_usrp.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+tests/test_peer_usrp: $(BUILD)/tests/test_peer_usrp.o $(BUILD)/peer_usrp.o $(BUILD)/log.o
+	$(CC) -o $@ $(BUILD)/tests/test_peer_usrp.o $(BUILD)/peer_usrp.o $(BUILD)/log.o
 
 $(BUILD)/tests/test_peer_alsa.o: tests/test_peer_alsa.c
 	@mkdir -p $(dir $@)

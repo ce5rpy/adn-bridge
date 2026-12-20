@@ -17,6 +17,7 @@
 #include "media/core_pcm_bridge.h"
 
 #include "adapters/alsa.h"
+#include "adapters/usrp.h"
 #include "adapters/dmr.h"
 #include "adapters/el.h"
 #include "adapters/ysf.h"
@@ -63,6 +64,8 @@ static int pcm_read(media_peer_kind_t kind, media_peer_slot_t *slot, int16_t *pc
         return adapter_el_read_pcm(&slot->u.el, pcm, max);
     if (kind == MEDIA_PEER_ALSA)
         return adapter_alsa_read_pcm(&slot->u.alsa, pcm, max);
+    if (kind == MEDIA_PEER_USRP)
+        return adapter_usrp_read_pcm(&slot->u.usrp, pcm, max);
     return 0;
 }
 
@@ -72,11 +75,15 @@ static int pcm_egress(media_peer_kind_t kind, media_peer_slot_t *slot, const int
         return adapter_el_egress_pcm(&slot->u.el, pcm, n);
     if (kind == MEDIA_PEER_ALSA)
         return adapter_alsa_egress_pcm(&slot->u.alsa, pcm, n);
+    if (kind == MEDIA_PEER_USRP)
+        return adapter_usrp_egress_pcm(&slot->u.usrp, pcm, n);
     return 0;
 }
 
 static log_channel_t pcm_log_ch(media_peer_kind_t kind)
 {
+    if (kind == MEDIA_PEER_USRP)
+        return LOG_CH_USRP;
     return kind == MEDIA_PEER_ALSA ? LOG_CH_ALSA : LOG_CH_ECHOLINK;
 }
 
@@ -94,7 +101,8 @@ static log_channel_t pcm_log_ch(media_peer_kind_t kind)
  * keep transmitting through brief silence" is vox_hang_ms. */
 static int pcm_capture_hang_ms(media_peer_kind_t kind)
 {
-    return kind == MEDIA_PEER_ALSA ? 100 : PCM_HANG_MS;
+    /* USRP: the far end's keyup flag already ends the call (like ALSA's VOX). */
+    return (kind == MEDIA_PEER_ALSA || kind == MEDIA_PEER_USRP) ? 100 : PCM_HANG_MS;
 }
 
 /* Drop any staged inbound PCM / reset per-peer capture state on call end. */
@@ -104,6 +112,8 @@ static void pcm_drop_in(media_peer_kind_t kind, media_peer_slot_t *slot)
         peer_el_drop_pcm_in(&slot->u.el);
     else if (kind == MEDIA_PEER_ALSA)
         peer_alsa_drop_pcm_in(&slot->u.alsa);
+    else if (kind == MEDIA_PEER_USRP)
+        peer_usrp_drop_pcm_in(&slot->u.usrp);
 }
 
 static void pcm_flush_out(media_peer_kind_t kind, media_peer_slot_t *slot)
@@ -112,6 +122,8 @@ static void pcm_flush_out(media_peer_kind_t kind, media_peer_slot_t *slot)
         peer_el_flush_pcm(&slot->u.el);
     else if (kind == MEDIA_PEER_ALSA)
         peer_alsa_flush_pcm(&slot->u.alsa);
+    else if (kind == MEDIA_PEER_USRP)
+        peer_usrp_flush_pcm(&slot->u.usrp);
 }
 
 /* Roster/display update -- EchoLink-only (inbound "connected users" list and

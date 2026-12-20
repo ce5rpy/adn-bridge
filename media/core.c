@@ -43,8 +43,8 @@ void media_core_set_bridge_dmrid(media_core_t *core, int dmrid)
     core->bridge_dmrid = dmrid;
 }
 
-static const media_peer_kind_t CORE_ALL_KINDS[4] = {
-    MEDIA_PEER_DMR, MEDIA_PEER_YSF, MEDIA_PEER_ECHOLINK, MEDIA_PEER_ALSA,
+static const media_peer_kind_t CORE_ALL_KINDS[5] = {
+    MEDIA_PEER_DMR, MEDIA_PEER_YSF, MEDIA_PEER_ECHOLINK, MEDIA_PEER_ALSA, MEDIA_PEER_USRP,
 };
 
 /* >=2 enabled peers of `kind` — same-protocol relay only makes sense once a
@@ -85,7 +85,7 @@ void media_core_ingress(media_core_t *core, int src_router_id, const media_bus_f
         return;
     }
 
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < (int)(sizeof(CORE_ALL_KINDS) / sizeof(CORE_ALL_KINDS[0])); i++) {
         media_peer_kind_t dst_kind = CORE_ALL_KINDS[i];
         codec_pair_path_t path;
         int reachable = (dst_kind == src_kind)
@@ -126,7 +126,7 @@ void media_core_ingress(media_core_t *core, int src_router_id, const media_bus_f
 
 void media_core_tick(media_core_t *core)
 {
-    int has_dmr, has_ysf, has_el, has_alsa;
+    int has_dmr, has_ysf, has_el, has_alsa, has_usrp;
 
     if (!core || !core->router)
         return;
@@ -134,6 +134,7 @@ void media_core_tick(media_core_t *core)
     has_ysf = media_router_find_first(core->router, MEDIA_PEER_YSF) >= 0;
     has_el = media_router_find_first(core->router, MEDIA_PEER_ECHOLINK) >= 0;
     has_alsa = media_router_find_first(core->router, MEDIA_PEER_ALSA) >= 0;
+    has_usrp = media_router_find_first(core->router, MEDIA_PEER_USRP) >= 0;
 
     /* DMR HBP keepalive is independent of whatever else shares the bus (a
      * DMR-only or DMR-relay-only bus still needs it); core_pcm_bridge_tick
@@ -151,6 +152,8 @@ void media_core_tick(media_core_t *core)
         core_pcm_bridge_tick(core, MEDIA_PEER_ECHOLINK);
     if (has_alsa)
         core_pcm_bridge_tick(core, MEDIA_PEER_ALSA);
+    if (has_usrp)
+        core_pcm_bridge_tick(core, MEDIA_PEER_USRP);
     core_relay_check_stale(core);
 }
 

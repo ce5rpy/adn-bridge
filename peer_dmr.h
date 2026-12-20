@@ -40,6 +40,7 @@ typedef struct {
     char freq[10]; /* RPTC announcement only, cosmetic; 9-digit Hz, used for both RX and TX */
     int status;
     int login_phase; /* 0=RPTL..4=CONNECTED */
+    int source_id;     /* [peer.dmr] source_id; 0 = dmrid. Applied in adapters/dmr.c only */
     int block_private; /* set by media_peer_bus_open_all() from config, not peer_dmr_open() --
                          * mirrors how media_peer_slot_t.clear_dynamic_tg is copied in. */
     time_t pong_time;

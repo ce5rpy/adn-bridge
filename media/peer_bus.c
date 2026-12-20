@@ -170,6 +170,7 @@ static int bus_open_slot(media_peer_slot_t *slot, const adn_bridge_config_t *cfg
             return -1;
         slot->clear_dynamic_tg = d->clear_dynamic_tg ? 1 : 0;
         slot->u.dmr.block_private = d->block_private ? 1 : 0;
+        slot->u.dmr.source_id = d->source_id > 0 ? d->source_id : 0;
         break;
     }
     case MEDIA_PEER_YSF: {
@@ -191,6 +192,13 @@ static int bus_open_slot(media_peer_slot_t *slot, const adn_bridge_config_t *cfg
         /* ALSA applies its own [peer.*] gain earlier (peer_alsa.c, before
          * VOX) -- 1.0 here so the bridge's shared gain step is a no-op. */
         pcm_slot_open_bridge(slot, p->u.alsa.vocoder_backend, p->u.alsa.vocoder_host, p->u.alsa.vocoder_port, 1.0f);
+        break;
+    }
+    case MEDIA_PEER_USRP: {
+        if (peer_usrp_open(&slot->u.usrp, &p->u.usrp) < 0)
+            return -1;
+        /* USRP applies its own gain in peer_usrp.c -- 1.0 here, as for ALSA. */
+        pcm_slot_open_bridge(slot, p->u.usrp.vocoder_backend, p->u.usrp.vocoder_host, p->u.usrp.vocoder_port, 1.0f);
         break;
     }
     default:
@@ -255,6 +263,9 @@ void media_peer_bus_close_all(media_peer_bus_t *bus)
         case MEDIA_PEER_ALSA:
             peer_alsa_close(&slot->u.alsa);
             break;
+        case MEDIA_PEER_USRP:
+            peer_usrp_close(&slot->u.usrp);
+            break;
         default:
             break;
         }
@@ -289,6 +300,9 @@ void media_peer_bus_sigint_all(media_peer_bus_t *bus)
             break;
         case MEDIA_PEER_ALSA:
             peer_alsa_on_sigint(&slot->u.alsa);
+            break;
+        case MEDIA_PEER_USRP:
+            peer_usrp_on_sigint(&slot->u.usrp);
             break;
         default:
             break;

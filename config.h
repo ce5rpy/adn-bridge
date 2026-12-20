@@ -24,6 +24,7 @@ typedef enum {
     ADN_BRIDGE_PEER_TYPE_YSF,
     ADN_BRIDGE_PEER_TYPE_ECHOLINK,
     ADN_BRIDGE_PEER_TYPE_ALSA,
+    ADN_BRIDGE_PEER_TYPE_USRP,
 } adn_bridge_peer_type_t;
 
 typedef enum {
@@ -45,6 +46,7 @@ typedef struct {
     int tg;
     int clear_dynamic_tg;
     int block_private;   /* drop DMR unit (private) calls instead of relaying them */
+    int source_id;       /* src id for audio with no talker id of its own (0 = dmrid) */
     int log_level; /* -1 = inherit [log] level= */
 } adn_bridge_peer_dmr_t;
 
@@ -134,6 +136,20 @@ typedef struct {
     int log_level; /* -1 = inherit [log] level= */
 } adn_bridge_peer_alsa_t;
 
+/* USRP peer (AllStar chan_usrp / DVSwitch Analog_Bridge): PCM over UDP, PTT
+ * from each packet's keyup flag. listen = "port" or "host:port" this bridge
+ * binds; remote = "host:port" it sends to. */
+typedef struct {
+    char listen[64];
+    char remote[64];
+    float gain;
+    adn_bridge_vocoder_backend_t vocoder_backend;
+    char vocoder_host[128];
+    int vocoder_port;
+    int vocoder_log_level; /* -1 = inherit [log] level= */
+    int log_level;         /* -1 = inherit [log] level= */
+} adn_bridge_peer_usrp_t;
+
 typedef struct {
     char name[ADN_BRIDGE_PEER_NAME_LEN];
     adn_bridge_peer_type_t type;
@@ -144,6 +160,7 @@ typedef struct {
         adn_bridge_peer_ysf_t ysf;
         adn_bridge_peer_el_t  el;
         adn_bridge_peer_alsa_t alsa;
+        adn_bridge_peer_usrp_t usrp;
     } u;
 } adn_bridge_peer_t;
 
