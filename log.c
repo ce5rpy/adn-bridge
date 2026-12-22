@@ -19,6 +19,7 @@
 #include "log.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -39,6 +40,8 @@ static int  g_file_enabled = 0;
 static int  g_file_timed = 1;
 static char g_file_path[256];
 static FILE *g_file;
+/* The alias refresher logs from its own thread; a SIGUSR2 reopen closes g_file under it. */
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 
 int log_auto_detect_console_timed(void)
 {
@@ -51,17 +54,19 @@ int log_auto_detect_console_timed(void)
 
 static void log_open_file(void)
 {
+    pthread_mutex_lock(&g_mu);
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
     }
-    if (!g_file_enabled || !g_file_path[0])
-        return;
-    g_file = fopen(g_file_path, "a");
-    if (!g_file) {
-        fprintf(stderr, "log: failed to open file sink '%s'\n", g_file_path);
-        g_file_enabled = 0;
+    if (g_file_enabled && g_file_path[0]) {
+        g_file = fopen(g_file_path, "a");
+        if (!g_file) {
+            fprintf(stderr, "log: failed to open file sink '%s'\n", g_file_path);
+            g_file_enabled = 0;
+        }
     }
+    pthread_mutex_unlock(&g_mu);
 }
 
 void log_init(const log_output_cfg_t *out)
@@ -194,13 +199,12 @@ void log_msg_ch(log_channel_t ch, log_level_t level, const char *fmt, ...)
 
     if (!log_channel_enabled(ch, level))
         return;
-    if (!g_console && !(g_file_enabled && g_file))
-        return;
 
     clock_gettime(CLOCK_REALTIME, &ts);
     localtime_r(&ts.tv_sec, &tm);
     strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M:%S", &tm);
 
+    pthread_mutex_lock(&g_mu);
     if (g_console) {
         va_start(ap, fmt);
         log_write_sink(stderr, g_console_timed, tbuf, ts.tv_nsec / 1000000L, level, ch, fmt, ap);
@@ -211,4 +215,5 @@ void log_msg_ch(log_channel_t ch, log_level_t level, const char *fmt, ...)
         log_write_sink(g_file, g_file_timed, tbuf, ts.tv_nsec / 1000000L, level, ch, fmt, ap);
         va_end(ap);
     }
+    pthread_mutex_unlock(&g_mu);
 }
