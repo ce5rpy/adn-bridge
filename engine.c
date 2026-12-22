@@ -23,13 +23,13 @@
 #include "talker_alias.h"
 
 #include <string.h>
-#include <time.h>
 
 typedef struct {
     media_router_t      router;
     media_peer_bus_t    bus;
     media_codec_plan_t  plan;
     media_core_t       *core;
+    adn_bridge_alias_refresher_t *alias_refresher;
 } engine_ctx_t;
 
 static engine_ctx_t *g_alarm_ctx;
@@ -78,17 +78,14 @@ static int engine_load_router_bus(engine_ctx_t *ctx, adn_bridge_config_t *cfg)
     return 0;
 }
 
-static void engine_poll_aliases(adn_bridge_config_t *cfg, engine_host_t *host,
-                                time_t *last_poll, adn_bridge_aliases_t **core_aliases)
-{
-    time_t now = time(NULL);
+#define ENGINE_ALIAS_REFRESH_MS 60000U
 
-    if ((cfg->aliases.stale_minutes <= 0 && cfg->aliases.reload_minutes <= 0)
-        || now - *last_poll < 60)
-        return;
-    *last_poll = now;
-    if (adn_bridge_aliases_maybe_refresh(&cfg->aliases, host->aliases) > 0 && core_aliases)
-        *core_aliases = *host->aliases;
+static void engine_start_alias_refresher(engine_ctx_t *ctx, const adn_bridge_config_t *cfg,
+                                         const engine_host_t *host)
+{
+    if (cfg->aliases.stale_minutes > 0 || cfg->aliases.reload_minutes > 0)
+        ctx->alias_refresher = adn_bridge_alias_refresher_start(&cfg->aliases, *host->aliases,
+                                                                ENGINE_ALIAS_REFRESH_MS);
 }
 
 /* Every enabled PCM-native peer slot (EchoLink, ALSA, ...) opens its own
@@ -236,11 +233,11 @@ static void engine_poll_bus(engine_ctx_t *ctx)
     }
 }
 
-static void engine_step(engine_host_t *host, adn_bridge_config_t *cfg,
-                        engine_ctx_t *ctx, time_t *last_alias_poll)
+static void engine_step(engine_host_t *host, engine_ctx_t *ctx)
 {
     engine_poll_bus(ctx);
-    engine_poll_aliases(cfg, host, last_alias_poll, &ctx->core->aliases);
+    if (adn_bridge_alias_refresher_swap(ctx->alias_refresher, host->aliases))
+        ctx->core->aliases = *host->aliases;
     media_core_poll_pcm(ctx->core, MEDIA_PEER_ECHOLINK);
     media_core_poll_pcm(ctx->core, MEDIA_PEER_ALSA);
     media_core_tick(ctx->core);
@@ -275,7 +272,6 @@ void engine_service_peer_alarms(void)
 int engine_run(engine_host_t *host, adn_bridge_config_t *cfg, media_core_t *core)
 {
     engine_ctx_t ctx;
-    time_t last_alias_poll = time(NULL);
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.core = core;
@@ -284,13 +280,15 @@ int engine_run(engine_host_t *host, adn_bridge_config_t *cfg, media_core_t *core
         return 1;
 
     g_alarm_ctx = &ctx;
+    engine_start_alias_refresher(&ctx, cfg, host);
 
     while (*host->keep_running) {
         if (host->service_alarm)
             host->service_alarm();
-        engine_step(host, cfg, &ctx, &last_alias_poll);
+        engine_step(host, &ctx);
     }
 
+    adn_bridge_alias_refresher_stop(ctx.alias_refresher);
     g_alarm_ctx = NULL;
     engine_stop(&ctx);
     return 0;

@@ -45,12 +45,20 @@ void adn_bridge_aliases_cfg_init(adn_bridge_aliases_cfg_t *cfg);
 /* Download (if enabled) and load subscriber alias files. Returns 0 on success. */
 int adn_bridge_aliases_load(const adn_bridge_aliases_cfg_t *cfg, adn_bridge_aliases_t **out);
 
-/* Periodic maintenance: re-download when stale/checksum mismatch; and/or
- * rebuild RAM when on-disk mtime is newer than the last load (reload_minutes).
- * Returns 1 if the table was replaced, 0 if unchanged, -1 on failure
- * (previous table kept). */
-int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
-                                  adn_bridge_aliases_t **aliases);
+typedef struct adn_bridge_alias_refresher adn_bridge_alias_refresher_t;
+
+/* Periodic maintenance on its own thread, every interval_ms: re-download when
+ * stale/checksum mismatch; and/or rebuild when on-disk mtime is newer than the
+ * last load (reload_minutes). NULL on failure (aliases then stay as loaded). */
+adn_bridge_alias_refresher_t *adn_bridge_alias_refresher_start(const adn_bridge_aliases_cfg_t *cfg,
+                                                               const adn_bridge_aliases_t *current,
+                                                               unsigned interval_ms);
+
+/* Never blocks: installs a rebuilt table in *aliases and returns 1, else 0.
+ * The replaced table goes to the refresher to be freed: keep no other pointer to it. */
+int adn_bridge_alias_refresher_swap(adn_bridge_alias_refresher_t *r, adn_bridge_aliases_t **aliases);
+
+void adn_bridge_alias_refresher_stop(adn_bridge_alias_refresher_t *r);
 
 void adn_bridge_aliases_free(adn_bridge_aliases_t *aliases);
 

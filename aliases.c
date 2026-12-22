@@ -16,6 +16,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#define _GNU_SOURCE /* pthread_timedjoin_np */
+
 #include "aliases.h"
 #include "log.h"
 #include "yyjson.h"
@@ -24,11 +26,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/evp.h>
+#include <pthread.h>
+#include <spawn.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
@@ -67,17 +73,21 @@ typedef struct {
     int id;
 } alias_cs_slot_t;
 
-struct adn_bridge_aliases {
-    alias_id_slot_t *id_tab;
-    alias_cs_slot_t *cs_tab;
-    size_t cap;   /* power of two; shared by both tables */
-    size_t count; /* occupied id_tab slots (= distinct DMR IDs) */
+typedef struct {
     time_t subscriber_mtime; /* mtime of subscriber_file when last built */
     time_t local_mtime;      /* mtime of local_subscriber_file when last built */
     time_t last_mtime_check; /* last disk mtime poll (reload_minutes) */
     /* Wall-clock of last successful subscriber download this process.
      * Resets the stale_minutes countdown (0 = none this session). */
     time_t last_fetch_time;
+} alias_stamp_t;
+
+struct adn_bridge_aliases {
+    alias_id_slot_t *id_tab;
+    alias_cs_slot_t *cs_tab;
+    size_t cap;   /* power of two; shared by both tables */
+    size_t count; /* occupied id_tab slots (= distinct DMR IDs) */
+    alias_stamp_t stamp;
 };
 
 static unsigned hash_str(const char *s)
@@ -149,22 +159,22 @@ static void aliases_record_mtimes(adn_bridge_aliases_t *a, const adn_bridge_alia
 {
     char path[512];
 
-    a->subscriber_mtime = 0;
-    a->local_mtime = 0;
+    a->stamp.subscriber_mtime = 0;
+    a->stamp.local_mtime = 0;
     if (cfg->subscriber_file[0]) {
         snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->subscriber_file);
-        a->subscriber_mtime = file_mtime(path);
+        a->stamp.subscriber_mtime = file_mtime(path);
     }
     if (cfg->local_subscriber_file[0]) {
         snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->local_subscriber_file);
-        a->local_mtime = file_mtime(path);
+        a->stamp.local_mtime = file_mtime(path);
     }
-    a->last_mtime_check = time(NULL);
+    a->stamp.last_mtime_check = time(NULL);
 }
 
 /* 1 if on-disk subscriber/local JSON is newer than the last in-memory build.
  * If newer_name is non-NULL, copies the basename of the first newer file. */
-static int aliases_disk_newer(const adn_bridge_aliases_cfg_t *cfg, const adn_bridge_aliases_t *a,
+static int aliases_disk_newer(const adn_bridge_aliases_cfg_t *cfg, const alias_stamp_t *st,
                               char *newer_name, size_t newer_name_len)
 {
     char path[512];
@@ -176,7 +186,7 @@ static int aliases_disk_newer(const adn_bridge_aliases_cfg_t *cfg, const adn_bri
     if (cfg->subscriber_file[0]) {
         snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->subscriber_file);
         mt = file_mtime(path);
-        if (mt > a->subscriber_mtime) {
+        if (mt > st->subscriber_mtime) {
             if (newer_name && newer_name_len)
                 snprintf(newer_name, newer_name_len, "%s", cfg->subscriber_file);
             return 1;
@@ -185,7 +195,7 @@ static int aliases_disk_newer(const adn_bridge_aliases_cfg_t *cfg, const adn_bri
     if (cfg->local_subscriber_file[0]) {
         snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->local_subscriber_file);
         mt = file_mtime(path);
-        if (mt > a->local_mtime) {
+        if (mt > st->local_mtime) {
             if (newer_name && newer_name_len)
                 snprintf(newer_name, newer_name_len, "%s", cfg->local_subscriber_file);
             return 1;
@@ -538,14 +548,60 @@ static int json_download_valid(const char *path, int subscriber_shape)
  * validate: 0 = no JSON check, 1 = any JSON, 2 = subscriber_ids shape.
  * expected_blake2b: optional hex digest; if set, must match before rename.
  * Also re-downloads when the local file fails that checksum (even if not stale). */
+extern char **environ;
+
+static int mkdir_p(const char *dir)
+{
+    char buf[256];
+    char *p;
+
+    snprintf(buf, sizeof(buf), "%s", dir);
+    for (p = buf + 1; *p; p++) {
+        if (*p != '/')
+            continue;
+        *p = '\0';
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST)
+            return -1;
+        *p = '/';
+    }
+    return mkdir(buf, 0755) != 0 && errno != EEXIST ? -1 : 0;
+}
+
+/* No shell: the URL and path are curl's argv as they are (--url, so a URL never reads as an option).
+ * NULL on success, else why it failed. */
+static const char *run_curl(const char *out, const char *url, char *why, size_t whylen)
+{
+    char *argv[] = { "curl", "-fsSL", "--max-time", "120", "-o", (char *)out,
+                     "--url", (char *)url, NULL };
+    pid_t pid;
+    int rc, st;
+
+    rc = posix_spawnp(&pid, "curl", NULL, NULL, argv, environ);
+    if (rc != 0) {
+        snprintf(why, whylen, "cannot run curl: %s", strerror(rc));
+        return why;
+    }
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) {
+            snprintf(why, whylen, "waitpid: %s", strerror(errno));
+            return why;
+        }
+    }
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0)
+        return NULL;
+    if (WIFEXITED(st))
+        snprintf(why, whylen, "curl exit %d", WEXITSTATUS(st));
+    else
+        snprintf(why, whylen, "curl killed by signal %d", WTERMSIG(st));
+    return why;
+}
+
 static int try_download(const char *dir, const char *file, const char *url,
                         int stale_minutes, int validate, const char *expected_blake2b)
 {
     char path[512];
     char lockpath[576];
     char tmp[576];
-    char cmd[1024];
-    int rc;
     int force = 0;
 
     if (!url || !url[0] || !file || !file[0])
@@ -567,6 +623,11 @@ static int try_download(const char *dir, const char *file, const char *url,
         return 0;
     }
 
+    /* The download lock lives in dir. */
+    if (mkdir_p(dir) != 0) {
+        LOG_WARNING("aliases: cannot create data_dir '%s': %s\n", dir, strerror(errno));
+        return -1;
+    }
     download_lock_path(lockpath, sizeof(lockpath), dir, file);
     for (;;) {
         int got = try_acquire_download_lock(lockpath);
@@ -626,32 +687,28 @@ static int try_download(const char *dir, const char *file, const char *url,
             }
             touch_download_lock(lockpath);
 
-            snprintf(cmd, sizeof(cmd),
-                     "mkdir -p '%s' && curl -fsSL --max-time 120 -o '%s' '%s'",
-                     dir, tmp, url);
             LOG_INFO("aliases: downloading '%s' (attempt %d/%d)...\n",
                      file, attempt, ALIAS_DOWNLOAD_ATTEMPTS);
-            rc = system(cmd);
-            if (rc != 0) {
-                snprintf(failbuf, sizeof(failbuf), "curl exit %d", rc);
-                fail = failbuf;
-            } else if (validate == 1 && !json_download_valid(tmp, 0)) {
-                fail = "corrupt JSON";
-            } else if (validate == 2 && !json_download_valid(tmp, 1)) {
-                fail = "corrupt subscriber JSON";
-            } else if (expected_blake2b && expected_blake2b[0]
-                       && !blake2b_matches(tmp, expected_blake2b)) {
-                fail = "blake2b checksum mismatch";
-            } else if (rename(tmp, path) != 0) {
-                snprintf(failbuf, sizeof(failbuf), "rename failed: %s",
-                         strerror(errno));
-                fail = failbuf;
-            } else {
-                LOG_INFO("aliases: download of '%s' completed and saved to disk "
-                         "(attempt %d/%d)\n",
-                         file, attempt, ALIAS_DOWNLOAD_ATTEMPTS);
-                release_download_lock(lockpath);
-                return 1;
+            fail = run_curl(tmp, url, failbuf, sizeof(failbuf));
+            if (!fail) {
+                if (validate == 1 && !json_download_valid(tmp, 0)) {
+                    fail = "corrupt JSON";
+                } else if (validate == 2 && !json_download_valid(tmp, 1)) {
+                    fail = "corrupt subscriber JSON";
+                } else if (expected_blake2b && expected_blake2b[0]
+                           && !blake2b_matches(tmp, expected_blake2b)) {
+                    fail = "blake2b checksum mismatch";
+                } else if (rename(tmp, path) != 0) {
+                    snprintf(failbuf, sizeof(failbuf), "rename failed: %s",
+                             strerror(errno));
+                    fail = failbuf;
+                } else {
+                    LOG_INFO("aliases: download of '%s' completed and saved to disk "
+                             "(attempt %d/%d)\n",
+                             file, attempt, ALIAS_DOWNLOAD_ATTEMPTS);
+                    release_download_lock(lockpath);
+                    return 1;
+                }
             }
 
             unlink(tmp);
@@ -1075,7 +1132,7 @@ int adn_bridge_aliases_load(const adn_bridge_aliases_cfg_t *cfg, adn_bridge_alia
     if (aliases_build(cfg, out) != 0)
         return -1;
     if (fetched) {
-        (*out)->last_fetch_time = time(NULL);
+        (*out)->stamp.last_fetch_time = time(NULL);
         if (cfg->stale_minutes > 0)
             LOG_INFO("aliases: stale timer reset after download "
                      "(next re-download in %d min)\n",
@@ -1088,7 +1145,7 @@ int adn_bridge_aliases_load(const adn_bridge_aliases_cfg_t *cfg, adn_bridge_alia
         if (mt > 0 && !file_stale(path, cfg->stale_minutes)) {
             int left = minutes_until_stale(path, cfg->stale_minutes);
 
-            (*out)->last_fetch_time = mt;
+            (*out)->stamp.last_fetch_time = mt;
             LOG_INFO("aliases: using existing '%s'; stale timer from file mtime "
                      "(next forced download in ~%d min)\n",
                      cfg->subscriber_file, left > 0 ? left : cfg->stale_minutes);
@@ -1098,7 +1155,7 @@ int adn_bridge_aliases_load(const adn_bridge_aliases_cfg_t *cfg, adn_bridge_alia
 }
 
 static int aliases_needs_download(const adn_bridge_aliases_cfg_t *cfg,
-                                  const adn_bridge_aliases_t *a)
+                                  const alias_stamp_t *st)
 {
     char path[512];
     char expect[BLAKE2B_HEX_LEN + 1];
@@ -1111,8 +1168,8 @@ static int aliases_needs_download(const adn_bridge_aliases_cfg_t *cfg,
 
     /* A successful download (e.g. forced from reload_minutes) restarts stale. */
     now = time(NULL);
-    if (a && a->last_fetch_time > 0
-        && (now - a->last_fetch_time) < (time_t)cfg->stale_minutes * 60)
+    if (st->last_fetch_time > 0
+        && (now - st->last_fetch_time) < (time_t)cfg->stale_minutes * 60)
         return 0;
 
     snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->subscriber_file);
@@ -1124,24 +1181,19 @@ static int aliases_needs_download(const adn_bridge_aliases_cfg_t *cfg,
     return 0;
 }
 
-int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
-                                  adn_bridge_aliases_t **aliases)
+/* One maintenance pass on the refresher thread: re-download when stale/checksum
+ * mismatch, and/or rebuild when on-disk mtime is newer (reload_minutes).
+ * Returns the rebuilt table, or NULL when unchanged or on failure. */
+static adn_bridge_aliases_t *alias_refresh_step(const adn_bridge_aliases_cfg_t *cfg,
+                                                alias_stamp_t *st, size_t *count)
 {
-    adn_bridge_aliases_t *a;
     adn_bridge_aliases_t *neu = NULL;
-    adn_bridge_aliases_t *old;
-    size_t prev_count;
-    time_t now;
+    size_t prev_count = *count;
+    time_t now = time(NULL);
     int did_download = 0;
     int want_reload = 0;
 
-    if (!cfg || !aliases || !*aliases)
-        return 0;
-
-    a = *aliases;
-    now = time(NULL);
-
-    if (aliases_needs_download(cfg, a)) {
+    if (aliases_needs_download(cfg, st)) {
         LOG_INFO("aliases: subscriber data stale or checksum mismatch; starting download\n");
         if (aliases_download(cfg, 0) > 0)
             did_download = 1;
@@ -1149,11 +1201,11 @@ int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
     }
 
     if (!want_reload && cfg->reload_minutes > 0) {
-        if (now - a->last_mtime_check >= (time_t)cfg->reload_minutes * 60) {
+        if (now - st->last_mtime_check >= (time_t)cfg->reload_minutes * 60) {
             char newer[64];
             char path[512];
 
-            a->last_mtime_check = now;
+            st->last_mtime_check = now;
             snprintf(path, sizeof(path), "%s/%s", cfg->data_dir, cfg->subscriber_file);
             if (cfg->subscriber_file[0] && access(path, R_OK) != 0) {
                 if (cfg->subscriber_url[0]) {
@@ -1167,7 +1219,7 @@ int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
                                 "subscriber_url empty; keeping previous in-memory table\n",
                                 cfg->subscriber_file);
                 }
-            } else if (aliases_disk_newer(cfg, a, newer, sizeof(newer))) {
+            } else if (aliases_disk_newer(cfg, st, newer, sizeof(newer))) {
                 LOG_INFO("aliases: newer on-disk file detected ('%s'); "
                          "attempting in-memory reload\n",
                          newer[0] ? newer : "?");
@@ -1177,9 +1229,8 @@ int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
     }
 
     if (!want_reload)
-        return 0;
+        return NULL;
 
-    prev_count = a->count;
     LOG_INFO("aliases: rebuilding in-memory table from disk "
              "(previous entries=%zu)%s\n",
              prev_count, did_download ? " after download" : "");
@@ -1189,34 +1240,157 @@ int adn_bridge_aliases_maybe_refresh(const adn_bridge_aliases_cfg_t *cfg,
                     "(file ignored: corrupt JSON or checksum mismatch); "
                     "keeping previous table (%zu entries)\n",
                     prev_count);
-        return -1;
+        return NULL;
     }
     if (neu->count == 0 && prev_count > 0) {
         LOG_WARNING("aliases: in-memory table NOT updated "
                     "(rebuild produced 0 entries); keeping previous table (%zu entries)\n",
                     prev_count);
         adn_bridge_aliases_free(neu);
-        return -1;
+        return NULL;
     }
 
     /* Keep or reset stale countdown across the hot-swap. */
     if (did_download) {
-        neu->last_fetch_time = time(NULL);
+        neu->stamp.last_fetch_time = time(NULL);
         if (cfg->stale_minutes > 0)
             LOG_INFO("aliases: stale timer reset after download "
                      "(next re-download in %d min)\n",
                      cfg->stale_minutes);
     } else {
-        neu->last_fetch_time = a->last_fetch_time;
+        neu->stamp.last_fetch_time = st->last_fetch_time;
     }
-
-    old = *aliases;
-    *aliases = neu;
-    adn_bridge_aliases_free(old);
+    *st = neu->stamp;
+    *count = neu->count;
     LOG_INFO("aliases: in-memory table UPDATED (%zu -> %zu entries)%s\n",
              prev_count, neu->count,
              did_download ? " after download" : " from newer on-disk file");
+    return neu;
+}
+
+/* A curl download can take minutes; shutdown does not wait for it. */
+#define ALIAS_REFRESHER_STOP_WAIT_SEC 2
+
+struct adn_bridge_alias_refresher {
+    adn_bridge_aliases_cfg_t cfg;
+    /* Owned by the refresher thread: the main thread's tables are never touched there. */
+    alias_stamp_t stamp;
+    size_t count;
+    unsigned interval_ms;
+    _Atomic(adn_bridge_aliases_t *) fresh;   /* refresher -> main */
+    _Atomic(adn_bridge_aliases_t *) retired; /* main -> refresher, to free */
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int stop;
+    pthread_t thread;
+};
+
+static int refresher_wait(adn_bridge_alias_refresher_t *r)
+{
+    struct timespec until;
+    int stop;
+
+    clock_gettime(CLOCK_MONOTONIC, &until);
+    until.tv_sec += r->interval_ms / 1000U;
+    until.tv_nsec += (long)(r->interval_ms % 1000U) * 1000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_sec++;
+        until.tv_nsec -= 1000000000L;
+    }
+    pthread_mutex_lock(&r->mu);
+    while (!r->stop && pthread_cond_timedwait(&r->cv, &r->mu, &until) != ETIMEDOUT)
+        ;
+    stop = r->stop;
+    pthread_mutex_unlock(&r->mu);
+    return stop;
+}
+
+static void *refresher_main(void *arg)
+{
+    adn_bridge_alias_refresher_t *r = arg;
+
+    while (!refresher_wait(r)) {
+        adn_bridge_aliases_t *neu;
+
+        adn_bridge_aliases_free(atomic_exchange(&r->retired, NULL));
+        neu = alias_refresh_step(&r->cfg, &r->stamp, &r->count);
+        if (neu) /* a table still unclaimed was never seen by the main thread */
+            adn_bridge_aliases_free(atomic_exchange(&r->fresh, neu));
+    }
+    return NULL;
+}
+
+static void refresher_free(adn_bridge_alias_refresher_t *r)
+{
+    adn_bridge_aliases_free(atomic_load(&r->fresh));
+    adn_bridge_aliases_free(atomic_load(&r->retired));
+    pthread_cond_destroy(&r->cv);
+    pthread_mutex_destroy(&r->mu);
+    free(r);
+}
+
+adn_bridge_alias_refresher_t *adn_bridge_alias_refresher_start(const adn_bridge_aliases_cfg_t *cfg,
+                                                               const adn_bridge_aliases_t *current,
+                                                               unsigned interval_ms)
+{
+    adn_bridge_alias_refresher_t *r;
+    pthread_condattr_t ca;
+
+    if (!cfg || !current)
+        return NULL;
+    r = (adn_bridge_alias_refresher_t *)calloc(1, sizeof(*r));
+    if (!r)
+        return NULL;
+    r->cfg = *cfg;
+    r->stamp = current->stamp;
+    r->count = current->count;
+    r->interval_ms = interval_ms;
+    atomic_init(&r->fresh, NULL);
+    atomic_init(&r->retired, NULL);
+    pthread_mutex_init(&r->mu, NULL);
+    pthread_condattr_init(&ca);
+    pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+    pthread_cond_init(&r->cv, &ca);
+    pthread_condattr_destroy(&ca);
+    if (pthread_create(&r->thread, NULL, refresher_main, r) != 0) {
+        LOG_WARNING("aliases: cannot start refresh thread; aliases stay as loaded\n");
+        refresher_free(r);
+        return NULL;
+    }
+    return r;
+}
+
+int adn_bridge_alias_refresher_swap(adn_bridge_alias_refresher_t *r, adn_bridge_aliases_t **aliases)
+{
+    adn_bridge_aliases_t *neu;
+
+    if (!r || !atomic_load_explicit(&r->fresh, memory_order_relaxed))
+        return 0;
+    neu = atomic_exchange(&r->fresh, NULL);
+    /* Non-NULL only if the refresher has not yet freed the table retired by the last swap. */
+    adn_bridge_aliases_free(atomic_exchange(&r->retired, *aliases));
+    *aliases = neu;
     return 1;
+}
+
+void adn_bridge_alias_refresher_stop(adn_bridge_alias_refresher_t *r)
+{
+    struct timespec until;
+
+    if (!r)
+        return;
+    pthread_mutex_lock(&r->mu);
+    r->stop = 1;
+    pthread_cond_signal(&r->cv);
+    pthread_mutex_unlock(&r->mu);
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ALIAS_REFRESHER_STOP_WAIT_SEC;
+    if (pthread_timedjoin_np(r->thread, NULL, &until) != 0) {
+        /* The thread still uses r until the process exits. */
+        LOG_WARNING("aliases: refresh still downloading at shutdown; not waiting for it\n");
+        return;
+    }
+    refresher_free(r);
 }
 
 void adn_bridge_aliases_free(adn_bridge_aliases_t *a)

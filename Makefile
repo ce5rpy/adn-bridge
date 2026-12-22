@@ -102,9 +102,9 @@ install: adn-bridge
 	install -m 644 examples/adn-bridge-echolink-ysf.example.ini $(DESTDIR)$(CONFDIR)/
 
 clean:
-	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr tests/test_vocoder_mbelib
+	rm -rf $(BUILD) adn-bridge tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_aliases tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr tests/test_vocoder_mbelib
 
-test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr $(TEST_MBELIB)
+test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peers tests/test_codec_plan tests/test_media_core tests/test_log tests/test_aliases tests/test_echolink_inbound tests/test_peer_alsa tests/test_peer_dmr $(TEST_MBELIB)
 	./tests/test_wire
 	./tests/test_codecs
 	./tests/test_router
@@ -112,6 +112,7 @@ test: tests/test_wire tests/test_codecs tests/test_router tests/test_config_peer
 	./tests/test_codec_plan
 	./tests/test_media_core
 	./tests/test_log
+	./tests/test_aliases
 	./tests/test_echolink_inbound
 	./tests/test_peer_alsa
 	./tests/test_peer_dmr
@@ -139,6 +140,14 @@ $(BUILD)/tests/test_log.o: tests/test_log.c
 
 tests/test_log: adn-bridge $(BUILD)/tests/test_log.o
 	$(CC) -o $@ $(BUILD)/tests/test_log.o $(BUILD)/log.o
+
+$(BUILD)/tests/test_aliases.o: tests/test_aliases.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+tests/test_aliases: $(BUILD)/tests/test_aliases.o $(BUILD)/log.o $(BUILD)/vendor/yyjson/yyjson.o
+	$(CC) -o $@ $(BUILD)/tests/test_aliases.o $(BUILD)/log.o \
+		$(BUILD)/vendor/yyjson/yyjson.o -lcrypto -lpthread
 
 $(BUILD)/tests/test_codecs.o: tests/test_codecs.c
 	@mkdir -p $(dir $@)
@@ -229,6 +238,6 @@ $(BUILD)/tests/test_vocoder_mbelib.o: tests/test_vocoder_mbelib.c
 tests/test_vocoder_mbelib: $(BUILD)/tests/test_vocoder_mbelib.o $(BUILD)/vocoder_mbelib.o $(BUILD)/log.o
 	$(CC) -o $@ $(BUILD)/tests/test_vocoder_mbelib.o $(BUILD)/vocoder_mbelib.o $(BUILD)/log.o $(LDFLAGS)
 
--include $(DEPS)
+-include $(DEPS) $(wildcard $(BUILD)/tests/*.d)
 
 .PHONY: all install clean test
