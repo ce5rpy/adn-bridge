@@ -43,5 +43,8 @@ typedef struct {
 
 int identity_resolve_ysf_header(bridge_call_meta_t *meta, int *ysf_rf_id,
                                 const identity_ysf_ctx_t *ctx, const uint8_t *pkt155);
+/* The talker from the src field every YSFD carries, for a transmission without a HEADER. */
+int identity_resolve_ysf_wire_src(bridge_call_meta_t *meta, int *ysf_rf_id,
+                                  const identity_ysf_ctx_t *ctx, const uint8_t wire_src[10]);
 
 #endif

@@ -350,6 +350,34 @@ static void core_begin_ysf_to_dmr(media_core_t *core, int src_router_id)
     modeconv_reset(core->mc_ysf_dmr);
 }
 
+/* A transmission with no HEADER (the SharkRF openSPOT1 starts on voice): the talker comes from
+ * the src field every YSFD carries, resolved as the HEADER path does. */
+static int core_begin_ysf_late_entry(media_core_t *core, int src_router_id, const media_bus_frame_t *frame)
+{
+    static int no_id_log;
+    peer_dmr_t *dmr = media_peer_bus_primary_dmr(core->bus);
+    identity_ysf_ctx_t ctx = { core->aliases, dmr ? dmr->dmrid : 0, dmr ? dmr->callsign : NULL };
+    bridge_call_meta_t netcall = frame->meta.netcall;
+    int rf_id = 0;
+
+    if (!identity_resolve_ysf_wire_src(&netcall, &rf_id, &ctx, (const uint8_t *)frame->meta.netcall.net_src)) {
+        if (bridge_dbg_periodic(&no_id_log))
+            LOG_YSF_WARNING("YSF %.10s without HEADER: no talker DMR id, not sent to DMR\n",
+                            frame->meta.netcall.net_src);
+        return 0;
+    }
+    core_ysf_dmr_abort_connect_ptt(core);
+    core_begin_ysf_to_dmr(core, src_router_id);
+    if (core->leg_ysf_dmr.phase == MEDIA_CALL_IDLE)
+        return 0;
+    core->leg_ysf_dmr.call.netcall = netcall;
+    core->leg_ysf_dmr.call.talker_id = rf_id;
+    modeconv_put_ysf_header(core->mc_ysf_dmr);
+    LOG_DMR_INFO("%s late entry (talker %.10s id %d)\n",
+                 media_flow_label(MEDIA_PEER_YSF, MEDIA_PEER_DMR), netcall.net_src, rf_id);
+    return 1;
+}
+
 void core_ysf_dmr_ingress_ysf(media_core_t *core, int src_router_id, const media_bus_frame_t *frame)
 {
     switch (frame->kind) {
@@ -372,30 +400,15 @@ void core_ysf_dmr_ingress_ysf(media_core_t *core, int src_router_id, const media
                          media_flow_label(MEDIA_PEER_YSF, MEDIA_PEER_DMR), core->leg_ysf_dmr.ysf_voice_frames);
         }
         return;
-    case MEDIA_FRAME_VOICE: {
-        peer_dmr_t *dmr;
-
-        if (core->leg_ysf_dmr.call.talker_id <= 0) {
-            dmr = media_peer_bus_primary_dmr(core->bus);
-            if (!dmr || dmr->dmrid <= 0) {
-                LOG_YSF_WARNING("YSF ignored VOICE: no talker id (missing HEADER?)\n");
-                return;
-            }
-        }
+    case MEDIA_FRAME_VOICE:
+        if (core->leg_ysf_dmr.phase == MEDIA_CALL_IDLE && !core_begin_ysf_late_entry(core, src_router_id, frame))
+            return;
         if (frame->wire_dtype != YSF_DT_VD_MODE2)
             LOG_YSF_DEBUG("YSF VOICE dt=%u (HP3ICC; YSF2DMR expects dt=2, using repack+putYSF)\n",
                           (unsigned)frame->wire_dtype);
-        if (core->leg_ysf_dmr.phase == MEDIA_CALL_IDLE) {
-            core_ysf_dmr_abort_connect_ptt(core);
-            core_begin_ysf_to_dmr(core, src_router_id);
-            LOG_DMR_INFO("%s call start (talker %.10s id %d)\n",
-                         media_flow_label(MEDIA_PEER_YSF, MEDIA_PEER_DMR),
-                         core->leg_ysf_dmr.call.netcall.net_src, core->leg_ysf_dmr.call.talker_id);
-        }
         modeconv_put_ysf_payload(core->mc_ysf_dmr, frame->payload.ysf_payload120);
         core->leg_ysf_dmr.ysf_voice_frames++;
         return;
-    }
     default:
         return;
     }

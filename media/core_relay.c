@@ -255,6 +255,16 @@ static void core_relay_send_ysfd(media_core_t *core, int src_router_id,
         media_router_fanout(core->router, src_router_id, core_relay_ysfd_cb, &ctx);
 }
 
+static void core_relay_send_ysf_header(media_core_t *core, int src_router_id,
+                                       const bridge_call_meta_t *netcall)
+{
+    uint8_t csd1[20], csd2[20];
+
+    ysf_tx_fill_csd(netcall, csd1, csd2);
+    core_relay_send_ysfd(core, src_router_id, netcall,
+                         YSF_FI_HEADER, YSF_FICH_FT, YSF_FICH_CM, 0, 0, NULL, csd1, csd2);
+}
+
 static media_peer_slot_t *core_relay_ysf_src_slot(media_core_t *core, int src_router_id)
 {
     return media_peer_bus_slot_mut(core->bus, src_router_id);
@@ -265,9 +275,7 @@ void core_relay_ysf_to_ysf(media_core_t *core, int src_router_id, const media_bu
     media_peer_slot_t *src = core_relay_ysf_src_slot(core, src_router_id);
 
     switch (frame->kind) {
-    case MEDIA_FRAME_CALL_BEGIN: {
-        uint8_t csd1[20], csd2[20];
-
+    case MEDIA_FRAME_CALL_BEGIN:
         if (!core_relay_router_take(core, src_router_id))
             return;
         if (src)
@@ -275,11 +283,8 @@ void core_relay_ysf_to_ysf(media_core_t *core, int src_router_id, const media_bu
         bridge_stamp_now(&core->last_ysf_relay_rx);
         core->relay_ysf_meta = frame->meta;
         LOG_YSF_INFO("ysf->ysf relay call start (src %.10s)\n", frame->meta.netcall.net_src);
-        ysf_tx_fill_csd(&frame->meta.netcall, csd1, csd2);
-        core_relay_send_ysfd(core, src_router_id, &frame->meta.netcall,
-                             YSF_FI_HEADER, YSF_FICH_FT, YSF_FICH_CM, 0, 0, NULL, csd1, csd2);
+        core_relay_send_ysf_header(core, src_router_id, &frame->meta.netcall);
         return;
-    }
     case MEDIA_FRAME_CALL_END: {
         uint8_t csd1[20], csd2[20];
 
@@ -300,6 +305,8 @@ void core_relay_ysf_to_ysf(media_core_t *core, int src_router_id, const media_bu
             if (src)
                 src->ysf_relay_cnt = 0;
             LOG_YSF_INFO("ysf->ysf relay late entry (src %.10s)\n", frame->meta.netcall.net_src);
+            /* A reflector opens a stream only on a HEADER (pYSFReflector3 before its late-entry fix). */
+            core_relay_send_ysf_header(core, src_router_id, &frame->meta.netcall);
         }
         bridge_stamp_now(&core->last_ysf_relay_rx);
         core->relay_ysf_meta = frame->meta;

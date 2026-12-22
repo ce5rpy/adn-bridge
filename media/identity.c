@@ -331,12 +331,12 @@ static int identity_assign_ysf_talker(bridge_call_meta_t *meta, int *ysf_rf_id,
     return 0;
 }
 
-static int wire_src_fallback(bridge_call_meta_t *meta, int *ysf_rf_id,
-                             const identity_ysf_ctx_t *ctx, const uint8_t *pkt)
+int identity_resolve_ysf_wire_src(bridge_call_meta_t *meta, int *ysf_rf_id,
+                                  const identity_ysf_ctx_t *ctx, const uint8_t wire_src[10])
 {
     char wire[11];
 
-    identity_dbg_label10(wire, pkt + 14);
+    identity_dbg_label10(wire, wire_src);
     return identity_assign_ysf_talker(meta, ysf_rf_id, ctx, wire);
 }
 
@@ -369,7 +369,7 @@ int identity_resolve_ysf_header(bridge_call_meta_t *meta, int *ysf_rf_id,
                       csd_src, csd_dst, i);
     }
 
-    if (wire_src_fallback(meta, ysf_rf_id, ctx, pkt155)) {
+    if (identity_resolve_ysf_wire_src(meta, ysf_rf_id, ctx, pkt155 + 14)) {
         LOG_YSF_DEBUG("YSF HEADER wire src=%.10s -> talker id %d\n", meta->net_src, *ysf_rf_id);
         return 1;
     }
