@@ -6,6 +6,7 @@
  */
 
 #include <assert.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -14,6 +15,7 @@
 #include <sys/socket.h>
 #include <poll.h>
 
+#include "aliases.h"
 #include "media/bridge_util.h"
 #include "media/core.h"
 #include "media/core_pcm_bridge.h"
@@ -1712,6 +1714,126 @@ static void test_ysf_relay_voice_frame_is_transparent(void)
     close(fake_reflector_fd);
 }
 
+/* The SharkRF openSPOT1 sends no HEADER: its transmissions start on voice. A reflector that opens
+ * a stream only on a HEADER dropped the whole relayed call. */
+static void test_ysf_relay_late_entry_sends_a_header_first(void)
+{
+    media_core_t core;
+    media_router_t r;
+    media_peer_bus_t bus;
+    struct sockaddr_in addr;
+    socklen_t alen = sizeof(addr);
+    uint8_t pkt[155], buf[160];
+    uint8_t fi, fn, ft, cm, dt;
+    int fd, i;
+
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    assert(fd >= 0);
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(getsockname(fd, (struct sockaddr *)&addr, &alen) == 0);
+
+    media_router_init(&r);
+    memset(&bus, 0, sizeof(bus));
+    bus.router = &r;
+    bus.n_slots = 2;
+    for (i = 0; i < 2; i++) {
+        bus.slots[i].router_id = media_router_add_peer(&r, MEDIA_PEER_YSF);
+        bus.slots[i].kind = MEDIA_PEER_YSF;
+        bus.slots[i].open = 1;
+        bus.slots[i].u.ysf.sock = -1;
+        memcpy(bus.slots[i].u.ysf.callsign, "N0CALL-LNK", 10);
+    }
+    bus.slots[1].u.ysf.sock = socket(AF_INET, SOCK_DGRAM, 0);
+    assert(bus.slots[1].u.ysf.sock >= 0);
+    bus.slots[1].u.ysf.peer = addr;
+    media_core_init(&core);
+    media_core_bind(&core, &r, &bus, NULL, NULL);
+
+    ysf_comm_frame(pkt, YSF_FICH_DT_VD_MODE2);
+    memcpy(pkt + 14, "HP3ICC-FT3", 10);
+    for (i = 0; i < 2; i++)
+        adapter_ysf_on_wire(&core, bus.slots[0].router_id, &bus.slots[0].u.ysf, pkt, 155);
+
+    assert(recv_nb(fd, buf, sizeof(buf), 200) == 155);
+    assert(ysf_fich_decode_fields(buf, &fi, &fn, &ft, &cm, &dt) == 0 && fi == YSF_FI_HEADER);
+    assert(memcmp(buf + 14, "HP3ICC-FT3", 10) == 0);
+    for (i = 0; i < 2; i++) {
+        assert(recv_nb(fd, buf, sizeof(buf), 200) == 155);
+        assert(ysf_fich_decode_fields(buf, &fi, &fn, &ft, &cm, &dt) == 0 && fi == YSF_FI_COMMUNICATIONS);
+    }
+    assert(recv_nb(fd, buf, sizeof(buf), 50) <= 0);
+
+    close(bus.slots[1].u.ysf.sock);
+    close(fd);
+}
+
+static void late_entry_bus(media_core_t *core, media_router_t *r, media_peer_bus_t *bus,
+                           adn_bridge_aliases_t *aliases, int bridge_id)
+{
+    media_router_init(r);
+    setup_ysf_dmr_bus(bus, r, media_router_add_peer(r, MEDIA_PEER_DMR),
+                      media_router_add_peer(r, MEDIA_PEER_YSF));
+    bus->slots[0].u.dmr.dmrid = bridge_id;
+    memcpy(bus->slots[0].u.dmr.callsign, "CE5BRG    ", 10);
+    media_core_init(core);
+    media_core_bind(core, r, bus, NULL, aliases);
+}
+
+/* Without a HEADER the DMR leg went out under the bridge's own id: the talker has to come from the
+ * src field every YSFD carries, and DMR still gets a voice header. A callsign with no DMR id and no
+ * bridge id to fall back on stays off DMR, as it does with a HEADER. */
+static void test_ysf_dmr_late_entry_takes_the_talker_from_the_wire(void)
+{
+    static const char json[] = "{\"results\":[{\"id\":7140001,\"callsign\":\"HP3ICC\"}]}";
+    char dir[] = "/tmp/adn-test-late-XXXXXX";
+    char path[64];
+    adn_bridge_aliases_cfg_t acfg;
+    adn_bridge_aliases_t *aliases = NULL;
+    media_core_t core;
+    media_router_t r;
+    media_peer_bus_t bus;
+    uint8_t pkt[155], voice[33];
+    FILE *fp;
+    int bridge_id;
+
+    assert(mkdtemp(dir));
+    snprintf(path, sizeof(path), "%s/subscriber_ids.json", dir);
+    fp = fopen(path, "w");
+    assert(fp && fputs(json, fp) >= 0 && fclose(fp) == 0);
+    adn_bridge_aliases_cfg_init(&acfg);
+    snprintf(acfg.data_dir, sizeof(acfg.data_dir), "%s", dir);
+    acfg.subscriber_url[0] = '\0';
+    acfg.checksum_url[0] = '\0';
+    assert(adn_bridge_aliases_load(&acfg, &aliases) == 0);
+
+    for (bridge_id = 0; bridge_id <= 7141001; bridge_id += 7141001) {
+        late_entry_bus(&core, &r, &bus, aliases, bridge_id);
+        ysf_comm_frame(pkt, YSF_FICH_DT_VD_MODE2);
+        memcpy(pkt + 14, "HP3ICC-FT3", 10);
+        adapter_ysf_on_wire(&core, bus.slots[1].router_id, &bus.slots[1].u.ysf, pkt, 155);
+        assert(core.leg_ysf_dmr.phase == MEDIA_CALL_TX_TO_PEER);
+        assert(core.leg_ysf_dmr.call.talker_id == 7140001);
+        assert(memcmp(core.leg_ysf_dmr.call.netcall.net_src, "HP3ICC-FT3", 10) == 0);
+        assert(modeconv_get_dmr(core.mc_ysf_dmr, voice) == MODECONV_TAG_HEADER);
+
+        late_entry_bus(&core, &r, &bus, aliases, bridge_id);
+        memcpy(pkt + 14, "NOT1D-7   ", 10);
+        adapter_ysf_on_wire(&core, bus.slots[1].router_id, &bus.slots[1].u.ysf, pkt, 155);
+        if (bridge_id)
+            assert(core.leg_ysf_dmr.phase == MEDIA_CALL_TX_TO_PEER
+                   && core.leg_ysf_dmr.call.talker_id == bridge_id);
+        else
+            assert(core.leg_ysf_dmr.phase == MEDIA_CALL_IDLE);
+    }
+
+    adn_bridge_aliases_free(aliases);
+    unlink(path);
+    rmdir(dir);
+}
+
 int main(void)
 {
     test_init_defaults();
@@ -1736,6 +1858,8 @@ int main(void)
     test_relay_stale_check_leaves_a_pcm_call_alone();
     test_dmr_relay_repeated_header_keeps_the_stream();
     test_ysf_relay_voice_frame_is_transparent();
+    test_ysf_relay_late_entry_sends_a_header_first();
+    test_ysf_dmr_late_entry_takes_the_talker_from_the_wire();
     test_ysf_data_fr_does_not_cross_to_another_reflector();
     test_ysf_unknown_callsign_goes_on_to_ysf_peers_only();
     test_ysf_connect_ptt_after_link();
