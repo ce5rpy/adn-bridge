@@ -218,6 +218,7 @@ Filtrar en vivo:
 | `password` | sí | Contraseña peer Homebrew |
 | `options` | no | Cadena RPTO; omitir/vacío = sin RPTO (típico en XLX) |
 | `location` / `description` | no | Texto en el monitor |
+| `freq` | solo en BrandMeister | Frecuencia RX/TX anunciada, en Hz; por defecto `0`. Ver abajo |
 | `clear_dynamic_tg` | no | Ver abajo |
 
 **`clear_dynamic_tg`** — opcional, **por defecto desactivado** (omitir la clave
@@ -228,8 +229,10 @@ o `= 0`).
 - Recomendado en masters ADN con TGs dinámicos; omitir en XLX y masters sin
   OPTIONS/RPTO.
 
-Frecuencias RX/TX en cero en RPTC → el monitor muestra N/A (normal en puentes
-software).
+**`freq`** — en ADN déjala en `0`: el monitor lista el peer en Bridges; con una
+frecuencia lo lista como hotspot. BrandMeister exige `freq` (responde MSTCL a un
+RPTC con frecuencia 0) y `options` vacío: nunca responde RPTO, así que un login
+con options no se completa (DMRGateway se comporta igual).
 
 ### `type = echolink`
 
